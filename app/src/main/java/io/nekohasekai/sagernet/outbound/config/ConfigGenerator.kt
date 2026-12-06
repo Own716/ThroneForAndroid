@@ -192,8 +192,13 @@ class ConfigGenerator @JvmOverloads constructor(
                 state.error = "The routing profile is referencing outbounds that no longer exist, consider revising your settings"
                 return
             }
-            if (needed.isExtraCore() || TypeAccess.isCustomFullConfig(needed) || needed.isXrayFullConfig()) {
+            if (needed.isExtraCore() || TypeAccess.isCustomFullConfig(needed)) {
                 state.error = "Outbounds used in routing profile cannot use an extra core or be a custom full config"
+                return
+            }
+            // The editor no longer offers selectors, but older and imported rules may still name one.
+            if (needed.type == "autoselector") {
+                state.error = vtr(R.string.validation_route_outbound_selector)
                 return
             }
             val hopIds = ArrayList<Long>()
@@ -227,6 +232,10 @@ class ConfigGenerator @JvmOverloads constructor(
             // Wrapped in its own group's landing / front, as when the profile is started on its own (a1d1229c).
             val group = reads.groupOf(id)
             if (group != null) {
+                if (needed.isXrayFullConfig() && (group.landingProxyId > 0 || group.frontProxyId > 0)) {
+                    state.error = vtr(R.string.validation_route_outbound_xray_full_config_group)
+                    return
+                }
                 for (proxyId in listOf(group.landingProxyId, group.frontProxyId)) {
                     val proxy = (if (proxyId > 0) reads.get(proxyId) else null) ?: continue
                     // No extra core starts for a route chain, and a full config would take over the shared Xray config.
@@ -240,7 +249,9 @@ class ConfigGenerator @JvmOverloads constructor(
                 if (group.frontProxyId > 0) hopIds.add(group.frontProxyId)
             }
             pre.outboundMap[id] = hopTag(Tags.ROUTE_CHAIN_PREFIX, suffix)
-            pre.routeOutboundGroups.add(RouteOutboundGroup(hopIds, group?.let { ChainGroup(it.name, it.landingProxyId, it.frontProxyId) }))
+            pre.routeOutboundGroups.add(
+                RouteOutboundGroup(hopIds, group?.let { ChainGroup(it.name, it.landingProxyId, it.frontProxyId) }, needed.isXrayFullConfig()),
+            )
             suffix += hopIds.size
         }
 
@@ -302,7 +313,7 @@ class ConfigGenerator @JvmOverloads constructor(
     }
 
     /**
-     * get_used_rule_sets resolved the way buildRuleSetArray does (:1916-1936): an `.srs` URL downloads verbatim under
+     * get_used_rule_sets resolved the way buildRuleSetArray does (:1916-1936): a .srs/.json URL downloads verbatim under
      * its hashed tag, a srslist name through the ruleset_mirror. Entries are trimmed and deduplicated by tag (the core
      * refuses a repeated tag), and an unknown name fails here instead of at core start (D12).
      */
@@ -819,12 +830,21 @@ class ConfigGenerator @JvmOverloads constructor(
         }
 
         var routeSuffix = 0
-        for (routeGroup in state.prerequisites.routeOutboundGroups) {
+        val routeGroups = state.prerequisites.routeOutboundGroups
+        // Each custom Xray full config a rule targets runs as its own instance beside the main one (generate_outbounds.cpp).
+        val fullConfigPorts = state.ports.reserve(routeGroups.count { it.ownXrayInstance })
+        var fullConfigPortIdx = 0
+        for (routeGroup in routeGroups) {
             // missingHopError asks the started profile's group first, then the others, among them this outbound's own.
             val routeOrigin = routeGroup.group?.let { HopOrigin(origin.profile, origin.groups + it) } ?: origin
             val hopIds = routeGroup.hopIds
+            val ownInstance = routeGroup.ownXrayInstance
             chains.buildOutboundChain(
-                ChainRequest(hopIds, Tags.ROUTE_CHAIN_PREFIX, link = hopIds.size > 1, startSuffix = routeSuffix, origin = routeOrigin),
+                ChainRequest(
+                    hopIds, Tags.ROUTE_CHAIN_PREFIX, link = hopIds.size > 1, startSuffix = routeSuffix,
+                    xrayFullConfigPort = if (ownInstance) fullConfigPorts[fullConfigPortIdx++] else -1, sideXrayInstance = ownInstance,
+                    origin = routeOrigin,
+                ),
             )
             if (state.failed) return
             routeSuffix += hopIds.size
@@ -926,8 +946,8 @@ class ConfigGenerator @JvmOverloads constructor(
     /**
      * buildAutoSelectorGroup (:1622-1776): per member of the plan's build a chain `[landing?, member, front?]` with
      * the landing / front proxy of the member's own group ([AutoSelectorPlan.groupOf]) under `pool-<i>` (ingress
-     * `pool-<i>-0`) with the bridge ports reserved in one batch, custom Xray full configs drained
-     * into their own instances, then the core `auto-selector` outbound [SelectorGroupRequest.groupTag] over the
+     * `pool-<i>-0`) with the bridge ports reserved in one batch, custom Xray full configs each in
+     * its own instance, then the core `auto-selector` outbound [SelectorGroupRequest.groupTag] over the
      * members with the warm health of fresh results and the pin. Through an upstream every member chain detours into
      * it, the members it cannot reach are left out, and no warm health is passed on.
      */
@@ -993,23 +1013,13 @@ class ConfigGenerator @JvmOverloads constructor(
                     singToXrayPort = if (bridges.singToXray) bridgePorts[portIdx++] else -1,
                     xrayToSingPort = if (bridges.xrayToSing) bridgePorts[portIdx++] else -1,
                     xrayFullConfigPort = if (bridges.xrayFullConfig) bridgePorts[portIdx++] else -1,
-                    soleXrayInbound = bridges.xrayFullConfig,
+                    sideXrayInstance = bridges.xrayFullConfig,
                     origin = planned.origin,
                     tailDetour = request.upstreamTag,
                     tailResolvesViaDns = request.upstreamResolvesViaDns,
                 ),
             )
             if (state.failed) return
-            // buildOutboundChain has one Xray config slot; drain it per member.
-            if (bridges.xrayFullConfig) {
-                if (state.xrayConfig.isEmpty()) {
-                    state.error = "Custom Xray full config member produced no Xray config"
-                    return
-                }
-                state.xrayFullConfigs.add(state.xrayConfig.toCompact())
-                state.xrayConfig = JsonObject()
-                state.isXrayNeeded = false
-            }
             val member = planned.member
             memberTags.add(tag)
             // Members matching no tier stay unlisted: the core ranks them after the last tier.
@@ -1017,7 +1027,7 @@ class ConfigGenerator @JvmOverloads constructor(
             members[tag] = member.id
             if (member.id == selector.pinnedID) pinnedTag = tag
             // A direct result does not describe a member reached through the upstream.
-            if (!viaUpstream && member.latency != 0 && member.latencyAt > 0) {
+            if (!viaUpstream && AutoSelectorPlanner.hasLatencyResult(member.latency) && member.latencyAt > 0) {
                 val age = builtAt - member.latencyAt
                 if (age >= 0 && age <= AutoSelectorPlanner.resultValiditySecs(member.latency)) {
                     // rtt 0 is how the core reads "known bad" rather than "never measured".
@@ -1556,11 +1566,12 @@ class ConfigGenerator @JvmOverloads constructor(
     }
 
     private fun remoteRuleSet(tag: String, url: String): JsonObject {
-        val ruleSet = jsonObjectOf("type" to "remote", "tag" to tag, "format" to "binary", "url" to url)
+        val format = RuleSets.urlFormat(url).ifEmpty { RuleSets.FORMAT_BINARY }
+        val ruleSet = jsonObjectOf("type" to "remote", "tag" to tag, "format" to format, "url" to url)
         if (settings.deferRuleSets) {
             // StartContext reads initial_path only without a cached copy, instead of failing the start on a fetch
             // (rule_set_remote.go:97-140); the updater then fetches such a set right away (rule_set_updater.go:45-50).
-            ruleSet["initial_path"] = EMPTY_RULE_SET_PATH
+            ruleSet["initial_path"] = if (format == RuleSets.FORMAT_SOURCE) EMPTY_SOURCE_RULE_SET_PATH else EMPTY_RULE_SET_PATH
             ruleSet["http_client"] = jsonObjectOf("detour" to Tags.PROXY)
         }
         return ruleSet
@@ -1716,6 +1727,7 @@ class ConfigGenerator @JvmOverloads constructor(
 
         /** The empty binary rule-set a deferred start begins uncached sets with, relative to the core's working dir. */
         const val EMPTY_RULE_SET_PATH = "empty-rule-set.srs"
+        const val EMPTY_SOURCE_RULE_SET_PATH = "empty-rule-set.json"
 
         private val SELECTOR_PREFIXES = listOf("ruleset:", "domain:", "suffix:", "keyword:", "regex:", "ip:")
 

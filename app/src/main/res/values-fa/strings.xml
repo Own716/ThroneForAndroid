@@ -145,10 +145,6 @@
         <item quantity="one">حذف شد</item>
         <item quantity="other">%d حذف شدند</item>
     </plurals>
-    <plurals name="added">
-        <item quantity="one">پراکسی اضافه شد</item>
-        <item quantity="other">%d پراکسی اضافه شدند</item>
-    </plurals>
     <string name="undo">برگشت</string>
     <!-- tasker -->
     <!-- status -->
@@ -160,7 +156,6 @@
     <string name="cleartext_http_warning">ترافیک HTTP شفاف ناامن است</string>
     <string name="error_title">خطا</string>
     <string name="no_proxies_found">هیچ پراکسی در لینک مورد نظر یافت نشد.</string>
-    <string name="no_proxies_found_in_file">هیچ پراکسی در فایل مورد نظر یافت نشد.</string>
     <string name="proxy_cat">تنظیمات سرور</string>
     <string name="unsaved_changes_prompt">تغییرات جدید هنوز ذخیره نشدند، آیا می‌خواهید ذخیره شوند؟</string>
     <string name="yes">بله</string>
@@ -339,7 +334,6 @@
     <string name="speed_test_confirm_title">Run speed test?</string>
     <string name="speed_test_confirm_message">Speed testing can use significant data. Profiles are tested one at a time through their own proxy.</string>
 
-    <string name="profile_share_config">پیکربندی</string>
     <string name="disconnect">قطع اتصال</string>
     <string name="navigation_open_drawer">باز کردن کشوی پیمایش</string>
     <string name="navigation_back">بازگشت</string>
@@ -787,9 +781,9 @@
     <string name="hop_ref_front">%1$s (پراکسی جلویی)</string>
     <string name="hop_ref_landing">%1$s (پراکسی فرود)</string>
     <string name="grp_route_profile">پروفایل مسیریابی</string>
-    <string name="grp_route_profile_default">پیش‌فرض (%1$s)</string>
+    <string name="grp_route_profile_default">سراسری (%1$s)</string>
     <string name="grp_route_profile_from_subscription">%1$s (از این اشتراک)</string>
-    <string name="grp_route_profile_tip">\"پیش‌فرض\" از منوی \"مسیریابی\" پیروی می‌کند</string>
+    <string name="grp_route_profile_tip">\"سراسری\" از منوی \"مسیریابی\" پیروی می‌کند</string>
     <string name="grp_more_options">گزینه‌های بیشتر</string>
     <string name="grp_move_down">انتقال به پایین</string>
     <string name="grp_move_up">انتقال به بالا</string>
@@ -967,8 +961,6 @@
     <string name="profile_row_traffic">بارگذاری %1$s، دانلود %2$s</string>
     <string name="profile_row_upload">بارگذاری %s</string>
     <string name="profiles_copy_links">کپی پیوندها</string>
-    <string name="profiles_copy_share_links">پیوندهای اشتراک‌گذاری</string>
-    <string name="profiles_copy_throne_links">پیوندهای Throne</string>
     <string name="qr_too_large">پیوندها در یک کد QR جا نمی‌شوند.</string>
     <string name="profiles_delete_failed">حذف پروفایل‌ها ممکن نشد.</string>
     <string name="profiles_empty">پروفایلی در این گروه نیست</string>
@@ -978,10 +970,8 @@
     <string name="profiles_more_options">گزینه‌های بیشتر</string>
     <string name="profiles_move_down">انتقال به پایین</string>
     <string name="profiles_move_to_group">انتقال به گروه</string>
-    <string name="import_target_subscription">این گروه یک اشتراک است: به‌روزرسانی بعدی، پروفایل‌هایی را که در آن وارد شده‌اند حذف می‌کند. گروه دیگری را انتخاب کنید و سپس دوباره وارد کنید.</string>
     <string name="import_target_archived">این گروه بایگانی شده است. گروه دیگری را انتخاب کنید و سپس دوباره وارد کنید.</string>
     <string name="import_target_gone">این گروه دیگر وجود ندارد.</string>
-    <string name="profiles_move_target_subscription">به‌روزرسانی بعدی یک گروه اشتراک، پروفایل‌هایی را که به آن منتقل شده‌اند حذف می‌کند. گروه دیگری را انتخاب کنید.</string>
     <string name="profiles_move_source_updating">اشتراک این گروه در حال به‌روزرسانی است. پس از پایان آن دوباره تلاش کنید.</string>
     <string name="profiles_move_up">انتقال به بالا</string>
     <string name="profiles_no_duplicates">پروفایل تکراری یافت نشد.</string>
@@ -996,6 +986,12 @@
     <string name="profiles_resolve_domain">حل کردن دامنه</string>
     <string name="profiles_running_kept">پروفایل در حال اجرا نگه داشته شد.</string>
     <string name="profiles_select_all">انتخاب همه</string>
+    <string name="profiles_invert_selection">وارونه‌کردن انتخاب</string>
+    <string name="share_qr_link">کد QR و پیوند</string>
+    <string name="copy_link">کپی پیوند</string>
+    <string name="copy_deep_link">کپی پیوند عمیق</string>
+    <string name="deep_link">پیوند عمیق</string>
+    <string name="export_config">استخراج پیکربندی</string>
     <string name="profiles_show_out_ip">IP خروجی</string>
     <string name="profiles_show_speed">سرعت</string>
     <string name="profiles_sort">مرتب‌سازی</string>
@@ -1150,8 +1146,8 @@
     <string name="route_rule_ip_version">نسخه IP</string>
     <string name="route_rule_lines_hint">یک ورودی در هر خط</string>
     <string name="route_rule_missing_server">سرور مفقود (#%d)</string>
-    <string name="route_outbound_no_exit">پراکسی بدون خروجی</string>
-    <string name="route_outbound_no_exit_hint">فقط وقتی یک خروجی روشن است با «پراکسی» فرق دارد (تنظیمات › مسیریابی › خروجی): این سایت‌ها آن را دور می‌زنند و از پروفایل انتخاب‌شده خارج می‌شوند.</string>
+    <string name="route_outbound_no_exit">دور زدن WARP</string>
+    <string name="route_outbound_no_exit_hint">مانند «پراکسی»، اما وقتی WARP روشن است آن را دور می‌زند.</string>
     <string name="route_rule_name">نام</string>
     <string name="route_rule_network">شبکه</string>
     <string name="route_rule_no_drop">بدون رهاکردن</string>
@@ -1182,7 +1178,7 @@
     <string name="route_rule_source_port_range">محدوده پورت مبدأ</string>
     <string name="route_rule_strategy">استراتژی حل</string>
     <string name="route_rule_title">قانون مسیریابی</string>
-    <string name="route_rule_unknown_rule_sets">مجموعه قوانین ناشناخته: %s\n\nنام‌ها را از فهرست مجموعه قوانین انتخاب کنید، یا از URL یک فایل .srs استفاده کنید.</string>
+    <string name="route_rule_unknown_rule_sets">مجموعه قوانین ناشناخته: %s\n\nنام‌ها را از فهرست مجموعه قوانین انتخاب کنید، یا از URL یک فایل .srs یا .json استفاده کنید.</string>
     <string name="route_rule_unset">تنظیم نشده</string>
     <string name="route_rule_wifi_bssid">Wi-Fi BSSID</string>
     <string name="route_rule_wifi_ssid">Wi-Fi SSID</string>
@@ -1208,12 +1204,12 @@
     <string name="route_updating_n">در حال به‌روزرسانی (%1$d / %2$d)</string>
     <string name="rule_set_add_url">افزودن URL</string>
     <string name="rule_set_add_url_hint">https://…/name.srs</string>
-    <string name="rule_set_add_url_invalid">یک URL معتبر http(s) از یک فایل .srs وارد کنید</string>
-    <string name="rule_set_catalog_empty">فهرست مجموعه قوانین در دسترس نیست. از «تازه‌سازی فهرست مخزن» در صفحه مسیریابی استفاده کنید، یا URLهای .srs اضافه کنید.</string>
+    <string name="rule_set_add_url_invalid">یک URL معتبر http(s) از یک فایل .srs یا .json وارد کنید</string>
+    <string name="rule_set_catalog_empty">فهرست مجموعه قوانین در دسترس نیست. از «تازه‌سازی فهرست مخزن» در صفحه مسیریابی استفاده کنید، یا URLهای .srs یا .json اضافه کنید.</string>
     <string name="rule_set_picker_title">مجموعه قوانین</string>
     <string name="rule_set_search">جستجوی مجموعه قوانین…</string>
     <string name="rule_set_unknown">ناشناخته: در فهرست مجموعه قوانین نیست</string>
-    <string name="rule_set_url_source">URL فایل .srs · %s</string>
+    <string name="rule_set_url_source">URL · %s</string>
     <string name="ruleset_mirror">آینه مجموعه قوانین راه دور</string>
     <string name="save_fallback_message">این دستگاه انتخابگر سند ندارد، بنابراین فایل به‌صورت زیر ذخیره می‌شود:\n%1$s</string>
     <string name="save_fallback_title">بدون انتخابگر فایل</string>
@@ -1292,6 +1288,8 @@
     <string name="subs_unknown_action">کنش گروه ناشناخته: %1$s</string>
     <string name="subs_working_kept">کار می‌کند، بنابراین به‌جای حذف نگه داشته شد:\n%1$s</string>
     <string name="test_connect_ok">اتصال موفق</string>
+    <string name="test_unknown">نامشخص</string>
+    <string name="test_unknown_hint">هنگام آزمایش شبکه قطع بود، پس نتیجه چیزی درباره این پروفایل نمی‌گوید.</string>
     <string name="test_engine_fg_busy">در حال کار در پس‌زمینه…</string>
     <string name="test_engine_fg_subscriptions">در حال به‌روزرسانی اشتراک‌ها…</string>
     <string name="test_engine_ip_current_unsupported">آزمایش IP اتصال در حال اجرا پشتیبانی نمی‌شود</string>
@@ -1376,7 +1374,6 @@
     <string name="test_panel_title">%1$s · %2$s</string>
     <string name="test_panel_unnamed">پروفایل %d</string>
     <string name="test_panel_working">کار می‌کند</string>
-    <string name="throne_link">پیوند Throne</string>
     <string name="tls_fragment">قطعه‌بندی ClientHello TLS</string>
     <string name="tls_fragment_fallback_delay">تأخیر بازگشت قطعه‌بندی</string>
     <string name="tls_record_fragment">قطعه‌بندی رکورد TLS</string>
@@ -1454,6 +1451,9 @@
     <string name="use_dns_object">استفاده از شیء DNS سفارشی</string>
     <string name="use_dns_object_sum">جایگزینی کل بخش DNS با شیء زیر</string>
     <string name="use_mozilla_certs">استفاده از مخزن گواهی Mozilla</string>
+    <string name="use_network_gateway">استفاده از درگاه شبکه</string>
+    <string name="use_network_gateway_sum">اتصال به درگاه شبکهٔ فعلی به‌جای آدرس سرور</string>
+    <string name="network_gateway">درگاه شبکه</string>
     <string name="xray_use_system_ca">اعتماد به گواهی‌های سیستم در Xray</string>
     <string name="xray_use_system_ca_sum">Xray سرورها را فقط با گواهی‌های ریشه داخلی خودش تأیید می‌کند. این گزینه را روشن کنید تا به گواهی‌های ریشه سیستمی Android هم اعتماد شود؛ گواهی‌هایی که خودتان نصب کرده‌اید شامل نمی‌شوند. پروفایل یا پیکربندی Xray که خودش useSystemCA را تنظیم کند، مقدار خودش را نگه می‌دارد.</string>
     <string name="use_quic">استفاده از QUIC</string>
@@ -1834,13 +1834,9 @@
     <string name="subs_filtered_out">%1$d پروفایل فیلتر شد.</string>
     <string name="subs_filtered_all_aborted">فیلترهای %1$s همه %2$d پروفایل اشتراک را حذف می‌کنند، بنابراین گروه بدون تغییر ماند.</string>
     <string name="subs_filter_ignored">فیلتر نام نامعتبر %1$s نادیده گرفته شد: %2$s</string>
-    <string name="grp_show_info_card">کارت اطلاعات اشتراک</string>
-    <string name="grp_show_info_card_tip">نمایش ترافیک، تاریخ انقضا، پیوندهای ارائه‌دهنده و اطلاعیه آن بالای پروفایل‌ها</string>
+    <string name="grp_hide_card">پنهان کردن کارت اشتراک</string>
     <string name="subs_announcement_from">اطلاعیه از %1$s: %2$s</string>
-    <string name="subinfo_portal">پورتال</string>
     <string name="subinfo_support">پشتیبانی</string>
-    <string name="subinfo_portal_tip">وب‌سایت / پورتال: %s</string>
-    <string name="subinfo_support_tip">پشتیبانی فنی: %s</string>
     <string name="subinfo_expired">منقضی‌شده</string>
     <string name="subinfo_minutes_left">%d دقیقه مانده</string>
     <string name="subinfo_hours_minutes_left">%1$d ساعت و %2$d دقیقه مانده</string>
@@ -1850,6 +1846,8 @@
     <string name="subinfo_no_app">هیچ برنامه‌ای نمی‌تواند %s را باز کند</string>
     <string name="subinfo_details">جزئیات اشتراک</string>
     <string name="subinfo_details_new">جزئیات اشتراک، اطلاعیه جدید</string>
+    <string name="subinfo_hide">پنهان کردن کارت</string>
+    <string name="subinfo_hide_tip">پنهان کردن این کارت؛ در تنظیمات گروه می‌توان دوباره نمایشش داد</string>
     <string name="subinfo_label_provider">ارائه‌دهنده</string>
     <string name="subinfo_label_traffic">ترافیک</string>
     <string name="subinfo_traffic_used">%1$s از %2$s مصرف شده (%3$d%%)</string>
@@ -2524,13 +2522,14 @@
     <string name="validation_route_outbound_invalid">خروجی معتبر نیست؛ یکی دیگر انتخاب کنید.</string>
     <string name="validation_route_outbound_missing">پروفایل خروجی دیگر وجود ندارد؛ یکی دیگر انتخاب کنید.</string>
     <string name="validation_route_outbound_unroutable">قوانین مسیریابی نمی‌توانند از \"%1$s\" استفاده کنند: پروفایل‌های Extra Core و پیکربندی‌های کامل پشتیبانی نمی‌شوند. خروجی دیگری انتخاب کنید.</string>
+    <string name="validation_route_outbound_xray_full_config_group">پیکربندی کامل Xray در یک قانون مسیریابی نمی‌تواند پروکسی ورودی یا خروجی گروه داشته باشد.</string>
     <string name="validation_route_outbound_chain_empty">زنجیره \"%1$s\" هیچ گامی ندارد؛ خروجی دیگری انتخاب کنید.</string>
     <string name="validation_route_outbound_chain_hop">قوانین مسیریابی نمی‌توانند از زنجیره \"%1$s\" استفاده کنند: یکی از گام‌های آن وجود ندارد، یا زنجیره دیگر، پروفایل Extra Core یا پیکربندی کامل است. خروجی دیگری انتخاب کنید.</string>
     <string name="validation_route_port_range_field">محدوده در port_range قرار می‌گیرد و مانند 1000:2000 نوشته می‌شود.</string>
     <string name="validation_route_source_port_range_field">محدوده در source_port_range قرار می‌گیرد و مانند 1000:2000 نوشته می‌شود.</string>
     <string name="validation_route_process_name_path">فقط نام فایل برنامه را بنویسید، مانند chrome.exe؛ نامی که مسیر دارد هرگز مطابقت نمی‌یابد. برای تطبیق مسیر کامل از شرط مسیر فرآیند استفاده کنید.</string>
     <string name="validation_route_process_path_absolute">مسیر کامل را بنویسید، مانند C:\\Program Files\\App\\app.exe یا /usr/bin/app.</string>
-    <string name="validation_route_rule_set_unknown">مجموعه قوانین ناشناخته. از یک نام داخلی مانند geosite-google، یا یک URL از نوع http(s) برای یک فایل باینری .srs استفاده کنید.</string>
+    <string name="validation_route_rule_set_unknown">مجموعه قوانین ناشناخته است. از یک نام داخلی مانند geosite-google یا نشانی http(s) یک فایل مجموعه قوانین .srs یا .json استفاده کنید.</string>
     <string name="validation_route_fragment_exclusive">قانون route-options نمی‌تواند هم tls_fragment و هم tls_record_fragment را روشن کند؛ یکی را نگه دارید، یا از قانون route استفاده کنید که هر دو را می‌پذیرد.</string>
     <string name="validation_route_options_empty">قانون route-options باید حداقل یک گزینه را تنظیم کند: override_address، override_port، tls_fragment، tls_record_fragment یا tls_spoof.</string>
     <string name="validation_route_fallback_delay_unused">تا وقتی tls_fragment روشن نباشد اثری ندارد.</string>
@@ -2815,6 +2814,7 @@
     <string name="chain_step_selector">زنجیره‌های دارای انتخابگر خودکار را نمی‌توان گام به گام آزمایش کرد؛ به‌جای آن اعضای آن را آزمایش کنید</string>
     <string name="autosel_status_paused_upstream">انتخابگر خودکار متوقف — بدون اتصال شبکه، یا گام‌های زنجیره در جلوی آن از کار افتاده‌اند (%d پروفایل نگه داشته شد)</string>
     <string name="autosel_notice_exhausted_upstream">همه پروفایل‌های در حال اجرا از طریق گام‌های جلوی آن از کار افتادند — بازسازی با نامزدهای بعدی.</string>
+    <string name="validation_route_outbound_selector">پروفایل‌های انتخابگر خودکار را نمی‌توان به‌عنوان خروجی قانون مسیریابی استفاده کرد. این پروفایل‌ها ذاتاً سنگین‌تر از آن هستند که به‌عنوان خروجی کمکی استفاده شوند.</string>
     <string name="validation_route_outbound_chain_selector">قوانین مسیریابی نمی‌توانند از زنجیره \"%1$s\" استفاده کنند: این زنجیره یک انتخابگر خودکار دارد، پس فقط قابل اجراست. خروجی دیگری انتخاب کنید.</string>
     <string name="route_outbound_chain_selector">پروفایل مسیریابی ترافیک را به %1$s می‌فرستد که یک انتخابگر خودکار دارد؛ چنین زنجیره‌ای فقط قابل اجراست و نمی‌توان آن را در قوانین مسیریابی به کار برد</string>
     <string name="xray_full_config_tag_clash">پیکربندی سفارشی Xray از برچسب «%1$s» استفاده می‌کند که Throne آن را برای یک پروفایل Xray دیگر هم می‌سازد؛ نام آن را در پیکربندی سفارشی تغییر دهید</string>
@@ -2861,11 +2861,9 @@
     <string name="vpn_auth_gone">این درخواست ورود دیگر در انتظار نیست.</string>
     <string name="vpn_auth_no_browser">هیچ برنامه‌ای نمی‌تواند این نشانی را باز کند.</string>
     <plurals name="test_inconclusive">
-        <item quantity="one">%d پروفایل آزمایش نشد، چون شبکه در دسترس نبود. نتیجه قبلی آن حفظ شد.</item>
-        <item quantity="other">%d پروفایل آزمایش نشدند، چون شبکه در دسترس نبود. نتایج قبلی آن‌ها حفظ شد.</item>
+        <item quantity="one">%d پروفایل آزمایش نشد، چون شبکه در دسترس نبود.</item>
+        <item quantity="other">%d پروفایل آزمایش نشدند، چون شبکه در دسترس نبود.</item>
     </plurals>
-    <string name="test_inconclusive_retest">آزمایش دوباره</string>
-    <string name="test_panel_action_retest">آزمایش دوباره آزمایش‌نشده‌ها (%d)</string>
     <string name="route_rule_tls_fragment_handshake">Handshake</string>
     <string name="route_rule_tls_fragment_records">رکوردها</string>
     <string name="route_rule_tls_fragment_both">Handshake + رکوردها</string>
@@ -2903,6 +2901,7 @@
     <string name="endpoint_blocker_missing">پروفایل دیگر وجود ندارد</string>
     <string name="endpoint_blocker_no_server">پروفایل‌های %1$s یک آدرس سرور واحد برای جایگزینی ندارند</string>
     <string name="endpoint_blocker_realm">پروفایل‌های Hysteria2 با Realm آدرس سرور ثابتی برای جایگزینی ندارند</string>
+    <string name="endpoint_blocker_gateway">پروفایل‌های SOCKS که از درگاه شبکه استفاده می‌کنند آدرس سرور ثابتی برای جایگزینی ندارند</string>
     <string name="endpoint_log_own_address">%1$s به آدرس خودش وصل می‌شود: %2$s</string>
     <string name="resolver_iplist_gone">فهرست IP ریزالورها دیگر وجود ندارد</string>
     <string name="resolver_iplist_empty">فهرست IP ریزالورها «%1$s» خالی است</string>
@@ -2919,6 +2918,7 @@
     <string name="scan_base_tunnel_unusable">از پروفایل تونل DNS نمی‌توان برای یافتن ریزالور استفاده کرد</string>
     <string name="scan_blocker_no_server">پروفایل‌های %1$s سرور واحدی برای اسکن ندارند</string>
     <string name="scan_blocker_realm">پروفایل‌های Hysteria2 با Realm سرور ثابتی برای اسکن ندارند</string>
+    <string name="scan_blocker_gateway">پروفایل‌های SOCKS که از درگاه شبکه استفاده می‌کنند سرور ثابتی برای اسکن ندارند</string>
     <string name="scan_error_already_running">اسکن از قبل در حال اجراست</string>
     <string name="scan_error_gone">اسکن دیگر وجود ندارد</string>
     <string name="scan_error_profile_unusable">پروفایل این اسکن قابل استفاده نیست</string>
@@ -2993,6 +2993,7 @@
     <string name="scan_warp_log_no_answer">هیچ نقطه پایانی به دست‌دهی WARP پاسخ نداد؛ ممکن است این شبکه آن را مسدود کند</string>
     <string name="scan_warp_log_junk_no_data">نقطه‌های پایانی فقط با بسته‌های junk در AmneziaWG پاسخ دادند و هیچ داده‌ای از آن‌ها عبور نکرد</string>
     <string name="scan_warp_log_no_data">نقطه‌های پایانی به دست‌دهی پاسخ دادند، اما هیچ داده‌ای از آن‌ها عبور نکرد</string>
+    <string name="scan_warp_log_slow_pass">هنوز چیزی تأیید نشده؛ جستجوی دوباره با زمان انتظار بیشتر</string>
     <string name="scan_notify_finder">یافتن نقطه‌های پایانی WARP</string>
     <string name="scan_notify_resolver">یافتن ریزالورها</string>
     <string name="scan_notify_title">%1$s · %2$s</string>
@@ -3240,7 +3241,12 @@
     <string name="scan_finder_placeholder">نقطه‌های پایانی کارآمد اینجا نمایش داده می‌شوند</string>
     <string name="scan_finder_search_again">جستجوی دوباره</string>
     <string name="scan_finder_use">استفاده از نقطه پایانی</string>
+    <string name="scan_finder_filter">فیلتر</string>
+    <string name="scan_finder_filter_hint">گره‌ها، مثلاً FRA یا !DME</string>
+    <string name="scan_finder_filter_tip">نقاط پایانی بیرون از فیلتر خاکستری می‌شوند و جستجو ادامه می‌یابد.</string>
+    <string name="scan_finder_all_filtered">همهٔ نقاط پایانی پیداشده بیرون از فیلتر گره‌ها هستند</string>
     <string name="scan_column_endpoint">نقطه پایانی</string>
+    <string name="scan_column_node">گره</string>
     <string name="scan_column_address">آدرس</string>
     <string name="scan_column_port">پورت</string>
     <string name="scan_column_loss">اتلاف</string>

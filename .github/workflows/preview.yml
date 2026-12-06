@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
@@ -11,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   libcore:
@@ -91,6 +94,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Test OSS Debug
+        if: github.event_name == 'pull_request'
+        run: ./gradlew --stacktrace :app:testOssDebugUnitTest
+
       - name: Gradle Build OSS Release
         env:
           THRONE_BUILD: ${{ github.run_number }}
@@ -110,6 +117,9 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
     name: 发布 预览 发布
     runs-on: ubuntu-latest
     needs:

@@ -126,6 +126,9 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
     /** Every server profile as (id, "[group] name"). */
     private var servers: List<Pair<Long, String>> = emptyList()
 
+    /** The label of the rule's own server when [servers] leaves it out (an auto selector), so it is not shown as missing. */
+    private var heldServer: String? = null
+
     /** The rule-set list, so rule_set names are judged while editing. */
     private var catalog: RuleSetCatalog? = null
 
@@ -177,6 +180,8 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 servers = RouteServers.list()
+                val own = rule.outbound_id
+                if (own > 0 && servers.none { it.first == own }) heldServer = RouteServers.label(own)
                 catalog = RouteManager.catalog()
                 PackageCache.awaitLoadSync()
                 if (fresh) {
@@ -247,11 +252,35 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
 
     private fun setListValue(key: String, values: List<String>) {
         val text = values.joinToString("\n")
+        val row = fragment?.findPreference<Preference>(key)
+        if (row is EditTextPreference) {
+            // The row keeps its own copy of the text, which the form checks.
+            if (text != row.text.orEmpty()) row.text = text
+            return
+        }
         if (text != DataStore.profileCacheStore.getString(key).orEmpty()) {
             DataStore.profileCacheStore.putString(key, text)
             DataStore.dirty = true
         }
-        fragment?.findPreference<StringLinesPreference>(key)?.refresh()
+        (row as? StringLinesPreference)?.refresh()
+    }
+
+    /**
+     * RouteRuleEditor::commitInline in its text mode: the row's list becomes the values [text] holds for it, and a value
+     * shaped for another row (an address among domains, a range among ports) is added to that row once. A value its
+     * row refuses goes there all the same, so that row marks it and the save gate stops on it.
+     */
+    private fun applyListText(key: String, text: String) {
+        val lists = linkedMapOf<String, MutableList<String>>(key to ArrayList<String>())
+        for (parsed in RuleValues.splitValues(key, text)) {
+            val target = RuleValues.shapeAttr(key, parsed, catalog)
+            val value = if (target == key) parsed else RuleValues.tidyValue(target, parsed)
+            val values = lists.getOrPut(target) {
+                DataStore.profileCacheStore.getString(target).orEmpty().lines().map { it.trim() }.filterTo(ArrayList()) { it.isNotEmpty() }
+            }
+            if (value !in values) values.add(value)
+        }
+        for ((attr, values) in lists) setListValue(attr, values)
     }
 
     /** Checks the stored network types; OK keeps the checked ones in sing-box's order, Cancel changes nothing. */
@@ -369,7 +398,13 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
 
             val multiline = LIST_KEYS - setOf("rule_set", "package_name", "network_type")
             multilineInput(*multiline.toTypedArray())
-            for (key in multiline) findPreference<EditTextPreference>(key)?.summaryProvider = LinesSummaryProvider(maxLines = 3)
+            for (key in multiline) findPreference<EditTextPreference>(key)?.apply {
+                summaryProvider = LinesSummaryProvider(maxLines = 3)
+                setOnPreferenceChangeListener { _, newValue ->
+                    host.applyListText(key, newValue as String)
+                    false
+                }
+            }
             refreshWifiHint()
             portInput("override_port")
 
@@ -521,8 +556,8 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
         }
 
         /**
-         * proxy, direct, block, Proxy without exit (warp-bypass, explained while chosen), profile picker,
-         * and every server as "[group] name".
+         * Proxy, direct, block, Bypass WARP, the profile picker, and every eligible server as
+         * "[group] name". An already selected server stays visible even when filtered out.
          */
         fun setupOutbounds() {
             val pref = findPreference<SimpleMenuPreference>("outbound_id") ?: return
@@ -543,7 +578,8 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
             values.add("SELECT_PROFILE")
 
             if (current > 0 && host.servers.none { it.first == current }) {
-                add(getString(R.string.route_rule_missing_server, current), current)
+                val held = host.heldServer.takeIf { current == host.rule.outbound_id }
+                add(held ?: getString(R.string.route_rule_missing_server, current), current)
             }
             for ((id, label) in host.servers) add(label, id)
 

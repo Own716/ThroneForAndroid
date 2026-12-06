@@ -37,14 +37,16 @@ internal class WarpFinderRun(
 
     private class Target(val address: String, val port: Int)
 
-    /** [port] is the one probed; [entryPort] the one asked for. */
-    private class Candidate(
+    /** [port] is the one probed; [entryPort] the one asked for. [node] and [confirmedMs] are set by the data check. */
+    private data class Candidate(
         val address: String,
         val port: Int,
         val entryPort: Int,
         val sent: Int,
         val answered: Int,
         val handshakeMs: Int,
+        val node: String = "",
+        val confirmedMs: Long = -1L,
     )
 
     /** One /24, a smaller IPv4 range, or an IPv6 prefix sampled at random; [port] 0 = the ports discovery found. */
@@ -85,10 +87,20 @@ internal class WarpFinderRun(
     private var portCursor = 0
     private val pending = ArrayList<Candidate>()
 
+    // The fast pass's discovery addresses; the slow pass retries some of them.
+    private var discoveryHosts: List<String> = emptyList()
+
+    // Handshake winners whose data check failed.
+    private val unconfirmed = ArrayList<Candidate>()
+
+    // Addresses data-checked at the current pace.
+    private val dataChecked = HashSet<String>()
+
     // The best confirmation of each address, best first.
     private val hits = ArrayList<Candidate>()
+
+    // Hits outside the node filter included: any of them proves data flows on this network.
     private val confirmedAddresses = HashSet<String>()
-    private var lastConfirmMs = -1L
     private var networkUpAtMs = -1L
 
     // Budget spent when the search ended.
@@ -96,6 +108,7 @@ internal class WarpFinderRun(
     private var answeredAny = false
     private var junkMode = false
     private var ipv6Allowed = true
+    private var slow = false
 
     // Also read by the ticker and liveState().
     @Volatile
@@ -109,6 +122,9 @@ internal class WarpFinderRun(
 
     @Volatile
     private var tickStop = false
+
+    @Volatile
+    private var nodeFilter = NodeFilter()
 
     private val lock = Any()
     private val live = ScanLiveState(running = true, stage = str(R.string.scan_stage_preparing), total = BUDGET_SECONDS)
@@ -134,6 +150,10 @@ internal class WarpFinderRun(
         state.stopping = stop.get()
         if (searching) state.tested = budgetCursor()
         state
+    }
+
+    override fun setNodeFilter(filter: NodeFilter) {
+        nodeFilter = filter
     }
 
     private fun run() {
@@ -285,10 +305,17 @@ internal class WarpFinderRun(
         return ""
     }
 
-    // The profile's own endpoint joins round 1, checked with the settings discovery settled.
     private fun search(): String {
+        searchPass().let { if (it.isNotEmpty() || stop.get()) return it }
+        if (confirmedAddresses.isNotEmpty() || budgetLeftMs() < SLOW_MIN_MS) return ""
+        return slowPass()
+    }
+
+    // The profile's own endpoint joins round 1, checked with the settings discovery settled.
+    private fun searchPass(): String {
         val seeds = ArrayList<Target>()
-        discoverPorts(seeds).let { if (it.isNotEmpty() || stop.get()) return it }
+        // Ports found at the fast pace stay found; only a pass without any looks again.
+        if (ports.isEmpty()) discoverPorts(seeds).let { if (it.isNotEmpty() || stop.get()) return it }
         val own = host(base.outbound.getAddress())
         var port = base.outbound.getPort().toIntOrNull() ?: 0
         if (port <= 0 && isMasque()) port = MASQUE_DEFAULT_PORT
@@ -297,11 +324,27 @@ internal class WarpFinderRun(
         return sampleRounds(seeds)
     }
 
+    // On a slow or lossy link the fast pace times out on endpoints that do work.
+    private fun slowPass(): String {
+        slow = true
+        pushLog(str(R.string.scan_warp_log_slow_pass))
+        // Handshake winners whose data check failed or never ran go first.
+        val recheck = ArrayList(unconfirmed)
+        for (candidate in pending) if (recheck.none { it.address == candidate.address }) recheck.add(candidate)
+        recheck.sortWith(BETTER)
+        pending.clear()
+        dataChecked.clear()
+        addPending(recheck.take(SLOW_RECHECK))
+        drainPending().let { if (it.isNotEmpty() || stop.get()) return it }
+        return searchPass()
+    }
+
     private fun discoverPorts(seeds: MutableList<Target>): String {
         val masque = isMasque()
         val primary = if (masque) WarpPresets.MASQUE_PORTS else WarpPresets.WIREGUARD_PORTS
         // .1 of each /24 answers WireGuard; for MASQUE it is a plain CDN edge.
-        val addresses = discoveryAddresses(DISCOVERY_ADDRESSES, !masque)
+        if (!slow) discoveryHosts = discoveryAddresses(DISCOVERY_ADDRESSES, !masque)
+        val addresses = if (slow) slowDiscoveryAddresses() else discoveryHosts
         if (addresses.isEmpty()) return ""
         fun cross(hosts: List<String>, ports: List<Int>): List<Target> = hosts.flatMap { host -> ports.map { Target(host, it) } }
 
@@ -309,7 +352,7 @@ internal class WarpFinderRun(
         pushLog(plural(R.plurals.scan_warp_log_finding_ports, addresses.size))
         val usual = cross(addresses, primary)
         val found = ArrayList<Candidate>()
-        probeTargets(usual, DISCOVERY_ATTEMPTS, false, found).let { if (it.isNotEmpty() || stop.get()) return it }
+        probeTargets(usual, true, found).let { if (it.isNotEmpty() || stop.get()) return it }
 
         if (masque) {
             tryHttp2(usual, found)
@@ -317,11 +360,12 @@ internal class WarpFinderRun(
         } else {
             // Junk on the usual ports comes before the rarer ports: where plain WireGuard is blocked, it answers within seconds.
             tryJunk(usual, found).let { if (it.isNotEmpty() || stop.get()) return it }
-            if (found.isEmpty() && !stopRuleMet()) {
+            // At the slow pace the rarer ports take two long waves each for plain and junk, so one address and only with room left.
+            if (found.isEmpty() && !stopRuleMet() && (!slow || budgetLeftMs() >= SLOW_FALLBACK_MIN_MS)) {
                 val extra = WarpPresets.WIREGUARD_ALL_PORTS.filter { it !in primary }
-                val rest = cross(addresses.take(FALLBACK_ADDRESSES), extra)
+                val rest = cross(addresses.take(if (slow) 1 else FALLBACK_ADDRESSES), extra)
                 pushLog(plural(R.plurals.scan_warp_log_more_ports, extra.size))
-                probeTargets(rest, DISCOVERY_ATTEMPTS, false, found).let { if (it.isNotEmpty() || stop.get()) return it }
+                probeTargets(rest, true, found).let { if (it.isNotEmpty() || stop.get()) return it }
                 tryJunk(rest, found).let { if (it.isNotEmpty() || stop.get()) return it }
             }
         }
@@ -352,6 +396,21 @@ internal class WarpFinderRun(
         return ""
     }
 
+    // The fast pass's first discovery addresses again (WireGuard's .1 anchors lead), alternating families so both get a try.
+    private fun slowDiscoveryAddresses(): List<String> {
+        val count = if (isMasque()) SLOW_MASQUE_DISCOVERY_ADDRESSES else SLOW_DISCOVERY_ADDRESSES
+        val v4 = discoveryHosts.filter { !isIpv6(it) }
+        val v6 = if (ipv6Allowed) discoveryHosts.filter { isIpv6(it) } else emptyList()
+        val picked = ArrayList<String>()
+        var i = 0
+        while (picked.size < count && (i < v4.size || i < v6.size)) {
+            if (i < v4.size) picked.add(v4[i])
+            if (i < v6.size && picked.size < count) picked.add(v6[i])
+            i++
+        }
+        return picked
+    }
+
     // Only for a profile without AmneziaWG of its own: an answer to Throne's junk switches the run to it.
     private fun tryJunk(targets: List<Target>, found: MutableList<Candidate>): String {
         val wireguard = base.outbound as? WireGuard
@@ -364,7 +423,7 @@ internal class WarpFinderRun(
         pushLog(str(R.string.scan_warp_log_trying_junk))
         val plain = probeJson
         probeJson = json
-        probeTargets(targets, DISCOVERY_ATTEMPTS, false, found).let { if (it.isNotEmpty() || stop.get()) return it }
+        probeTargets(targets, true, found).let { if (it.isNotEmpty() || stop.get()) return it }
         if (found.isEmpty()) {
             probeJson = plain
             return ""
@@ -394,7 +453,7 @@ internal class WarpFinderRun(
         pushLog(str(R.string.scan_warp_log_trying_http2))
         val http3 = probeJson
         probeJson = json
-        val error = probeTargets(targets, DISCOVERY_ATTEMPTS, false, found)
+        val error = probeTargets(targets, true, found)
         if (stop.get()) return
         // A copy that cannot probe here (its ECH fetch needs a running instance) leaves the profile's own outcome.
         if (error.isNotEmpty() || found.isEmpty()) {
@@ -419,13 +478,14 @@ internal class WarpFinderRun(
             if (targets.isEmpty()) return ""
             setStage(str(R.string.scan_stage_searching))
             pushLog(app.resources.getQuantityString(R.plurals.scan_warp_log_round, targets.size, round, targets.size))
-            probeTargets(targets, ATTEMPTS, true, null).let { if (it.isNotEmpty()) return it }
+            probeTargets(targets, false, null).let { if (it.isNotEmpty()) return it }
             round++
         }
     }
 
-    private fun probeTargets(targets: List<Target>, attempts: Int, confirm: Boolean, winners: MutableList<Candidate>?): String {
-        val chunkSize = chunkFor(attempts)
+    // Discovery only collects winners; sampling sends them to the data check.
+    private fun probeTargets(targets: List<Target>, discovery: Boolean, winners: MutableList<Candidate>?): String {
+        val chunkSize = chunkFor(discovery)
         var offset = 0
         while (offset < targets.size) {
             if (stop.get() || stopRuleMet()) return ""
@@ -437,7 +497,7 @@ internal class WarpFinderRun(
             }
             awaitVpn()
             if (stop.get()) return ""
-            val batch = probe(chunk, attempts)
+            val batch = probe(chunk, discovery)
             // The same chunk again once the VPN settled.
             if (batch.disturbed) continue
             if (batch.error.isNotEmpty()) return batch.error
@@ -445,7 +505,7 @@ internal class WarpFinderRun(
             guard(batch).let { if (it.isNotEmpty()) return it }
             if (batch.answered > 0) answeredAny = true
             winners?.addAll(batch.winners)
-            if (confirm) {
+            if (!discovery) {
                 addPending(batch.winners)
                 drainPending().let { if (it.isNotEmpty()) return it }
             }
@@ -454,16 +514,19 @@ internal class WarpFinderRun(
         return ""
     }
 
-    private fun probe(targets: List<Target>, attempts: Int): ProbeBatch {
+    private fun probe(targets: List<Target>, discovery: Boolean): ProbeBatch {
         val batch = ProbeBatch()
+        val handshakeMs = handshakeTimeoutMs()
+        // The last calls take fewer attempts, so a slow wave does not run far past the budget.
+        val attempts = ((budgetLeftMs() - 1000) / handshakeMs).coerceIn(1L, attemptsFor(discovery).toLong()).toInt()
         val request = ScanProbeRequest(
             sessionId = sessionId,
             spec = ScanTargetSpec(targets.map { IpListEntry(it.address, it.port) }, portMode = "list", shuffle = false),
             cursor = 0L,
             maxTargets = targets.size,
-            concurrency = concurrencyFor(attempts),
+            concurrency = concurrencyFor(discovery),
             spawnIntervalMs = SPAWN_INTERVAL_MS,
-            warp = ScanWarpOptions(probeJson, attempts, HANDSHAKE_TIMEOUT_MS),
+            warp = ScanWarpOptions(probeJson, attempts, handshakeMs),
         )
         val mark = VpnWindow.mark()
         val response = ScanBinding.probe(request)
@@ -508,7 +571,7 @@ internal class WarpFinderRun(
 
     private fun addPending(winners: List<Candidate>) {
         for (winner in winners) {
-            if (winner.address in confirmedAddresses) continue
+            if (winner.address in confirmedAddresses || winner.address in dataChecked) continue
             val index = pending.indexOfFirst { it.address == winner.address }
             if (index < 0) pending.add(winner) else if (better(winner, pending[index])) pending[index] = winner
         }
@@ -520,6 +583,7 @@ internal class WarpFinderRun(
             pending.sortWith(BETTER)
             val batch = ArrayList(pending.subList(0, minOf(DATA_BATCH, pending.size)))
             pending.subList(0, batch.size).clear()
+            for (candidate in batch) dataChecked.add(candidate.address)
             val confirmed = ArrayList<Candidate>()
             // A check cut short by a pause or an error still keeps what passed before it ended.
             val error = dataCheck(batch, confirmed)
@@ -549,7 +613,8 @@ internal class WarpFinderRun(
             request.useDefaultOutbound = false
             request.url = testUrl
             request.maxConcurrency = batch.size
-            request.timeoutMs = DATA_TIMEOUT_MS
+            request.timeoutMs = dataTimeoutMs()
+            request.traceColo = true
 
             awaitVpn()
             if (stop.get()) return ""
@@ -569,19 +634,25 @@ internal class WarpFinderRun(
             }
 
             val reported = HashSet<Int>()
+            val failed = ArrayList<Candidate>()
             var aborted = false
             for (item in results) {
                 val index = build.tagToTarget[item.outboundTag] ?: -1
                 if (index !in batch.indices || index in reported) continue
                 reported.add(index)
-                if (item.error.isEmpty()) confirmed.add(batch[index]) else if (isAborted(item.error)) aborted = true
+                when {
+                    item.error.isEmpty() -> confirmed.add(batch[index].copy(node = nodeOf(item.colo)))
+                    isAborted(item.error) -> aborted = true
+                    else -> failed.add(batch[index])
+                }
             }
             for (index in build.tagToTarget.values) if (index !in reported) aborted = true
             if (!stop.get() && VpnWindow.disturbed(mark)) {
                 // The failures prove nothing; they are checked again once the VPN settled.
-                batch.filterTo(pending) { candidate -> confirmed.none { it === candidate } }
+                batch.filterTo(pending) { candidate -> confirmed.none { it.address == candidate.address } }
                 return ""
             }
+            unconfirmed.addAll(failed)
             if (aborted && !stop.get()) return str(R.string.scan_error_data_check_ended)
             return ""
         } finally {
@@ -591,33 +662,49 @@ internal class WarpFinderRun(
 
     private fun storeConfirmed(confirmed: List<Candidate>) {
         if (confirmed.isEmpty()) return
-        for (candidate in confirmed) {
-            if (confirmedAddresses.add(candidate.address)) lastConfirmMs = elapsedMs()
-        }
+        val now = elapsedMs()
+        for (candidate in confirmed) confirmedAddresses.add(candidate.address)
         pushLog(plural(R.plurals.scan_warp_log_confirmed, confirmed.size))
-        addHits(confirmed)
+        addHits(confirmed.map { it.copy(confirmedMs = now) })
     }
 
     private fun addHits(confirmed: List<Candidate>) {
         for (candidate in confirmed) {
             val index = hits.indexOfFirst { it.address == candidate.address }
-            if (index < 0) hits.add(candidate) else if (better(candidate, hits[index])) hits[index] = candidate
+            if (index < 0) {
+                hits.add(candidate)
+            } else if (better(candidate, hits[index])) {
+                hits[index] = candidate.copy(confirmedMs = hits[index].confirmedMs)
+            }
         }
         hits.sortWith(BETTER)
-        val entries = hits.map(::entryOf)
+        val found = hits.map(::hitOf)
         synchronized(lock) {
-            live.found = entries.size
-            live.hits = entries
+            live.found = found.size
+            live.hits = found
         }
         hooks.results()
     }
 
+    // The filter can change mid-run, so hits outside it are counted out on every check.
     private fun stopRuleMet(): Boolean {
-        if (confirmedAddresses.size >= STOP_AFTER) return true
+        val filter = nodeFilter
+        var usable = 0
+        var lastUsableMs = -1L
+        for (hit in hits) {
+            if (!filter.passes(hit.node)) continue
+            usable++
+            lastUsableMs = maxOf(lastUsableMs, hit.confirmedMs)
+        }
+        if (usable >= STOP_AFTER) return true
         val elapsed = elapsedMs()
         if (elapsed >= BUDGET_MS) return true
+        // A hit outside the filter still shows the fast pace works here.
+        if (!slow && confirmedAddresses.isEmpty() && (elapsed >= FAST_PASS_MS || unconfirmed.size >= FAST_DATA_FAILURES)) {
+            return true
+        }
         // Quiet only once every handshake winner has had its data check.
-        return lastConfirmMs >= 0 && pending.isEmpty() && elapsed - lastConfirmMs >= QUIET_MS
+        return lastUsableMs >= 0 && pending.isEmpty() && elapsed - lastUsableMs >= QUIET_MS
     }
 
     private fun elapsedMs(): Long = now() - clockStartMs
@@ -770,14 +857,37 @@ internal class WarpFinderRun(
 
     private fun isMasque(): Boolean = carrier == "masque"
 
-    private fun concurrencyFor(attempts: Int): Int = when {
-        isMasque() -> MASQUE_CONCURRENCY
-        attempts == DISCOVERY_ATTEMPTS -> DISCOVERY_CONCURRENCY
+    private fun concurrencyFor(discovery: Boolean): Int = when {
+        isMasque() -> if (slow) SLOW_MASQUE_CONCURRENCY else MASQUE_CONCURRENCY
+        discovery && !slow -> DISCOVERY_CONCURRENCY
         else -> CONCURRENCY
     }
 
     // Discovery calls hold two waves, so its usual targets go out at once; other calls stay small, so data checks start early.
-    private fun chunkFor(attempts: Int): Int = if (attempts == DISCOVERY_ATTEMPTS) 2 * concurrencyFor(attempts) else CHUNK
+    // A slow wave is long, so slow sampling calls hold one and the stop rule runs after each.
+    private fun chunkFor(discovery: Boolean): Int = when {
+        discovery -> 2 * concurrencyFor(true)
+        slow -> concurrencyFor(false)
+        else -> CHUNK
+    }
+
+    private fun attemptsFor(discovery: Boolean): Int = when {
+        slow -> SLOW_ATTEMPTS
+        discovery -> DISCOVERY_ATTEMPTS
+        else -> ATTEMPTS
+    }
+
+    private fun handshakeTimeoutMs(): Int = when {
+        !slow -> HANDSHAKE_TIMEOUT_MS
+        isMasque() -> SLOW_MASQUE_HANDSHAKE_TIMEOUT_MS
+        else -> SLOW_HANDSHAKE_TIMEOUT_MS
+    }
+
+    // A slow check near the end gets what is left of the budget, but never less than a fast one.
+    private fun dataTimeoutMs(): Int =
+        if (!slow) DATA_TIMEOUT_MS else budgetLeftMs().coerceIn(DATA_TIMEOUT_MS.toLong(), SLOW_DATA_TIMEOUT_MS.toLong()).toInt()
+
+    private fun budgetLeftMs(): Long = BUDGET_MS - elapsedMs()
 
     companion object {
         // WireGuard probes in flight; discovery mostly waits on silent ports, so it sends more at once.
@@ -803,6 +913,22 @@ internal class WarpFinderRun(
         // A batch lasts as long as its slowest tunnel, and a failing one takes the whole data check bound.
         private const val DATA_BATCH = 4
         private const val DATA_TIMEOUT_MS = 3000
+
+        // The slow pass: a handshake may take seconds, a lossy link needs a second try, and fewer TLS handshakes share it.
+        private const val SLOW_HANDSHAKE_TIMEOUT_MS = 3000
+        private const val SLOW_MASQUE_HANDSHAKE_TIMEOUT_MS = 4000
+        private const val SLOW_ATTEMPTS = 2
+        private const val SLOW_MASQUE_CONCURRENCY = 8
+        private const val SLOW_DISCOVERY_ADDRESSES = 6
+        private const val SLOW_MASQUE_DISCOVERY_ADDRESSES = 2
+        private const val SLOW_DATA_TIMEOUT_MS = 8000
+        private const val SLOW_RECHECK = 8
+
+        // A fast pass with nothing confirmed by either limit leaves the rest of the budget to the slow pass.
+        private const val FAST_PASS_MS = 40_000L
+        private const val FAST_DATA_FAILURES = 8
+        private const val SLOW_MIN_MS = 20_000L
+        private const val SLOW_FALLBACK_MIN_MS = 30_000L
         private const val STOP_AFTER = 5
         private const val QUIET_MS = 10_000L
 
@@ -852,8 +978,13 @@ internal class WarpFinderRun(
             return (100.0 * maxOf(0, candidate.sent - candidate.answered) / candidate.sent).roundToInt()
         }
 
-        private fun entryOf(candidate: Candidate): IpListEntry =
-            IpListEntry(candidate.address, candidate.port, maxOf(candidate.handshakeMs, 0), lossPct(candidate))
+        private fun hitOf(candidate: Candidate): WarpHit = WarpHit(
+            IpListEntry(candidate.address, candidate.port, maxOf(candidate.handshakeMs, 0), lossPct(candidate)),
+            candidate.node,
+        )
+
+        // A colo is three letters; anything else from the core is dropped.
+        private fun nodeOf(colo: String): String = if (colo.length == 3 && colo.all { it in 'A'..'Z' }) colo else ""
 
         private fun str(id: Int): String = app.getString(id)
 
