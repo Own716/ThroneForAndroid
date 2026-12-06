@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
@@ -11,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   libcore:
@@ -91,15 +94,20 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Test OSS Debug
+        if: github.event_name == 'pull_request'
+        run: ./gradlew --stacktrace :app:testOssDebugUnitTest
+
       - name: Gradle Build OSS Release
         env:
-          THRONE_BUILD: ${{ github.run_number }}
+          THRONE_CHANNEL: stable
+          THRONE_BUILD: '999'
         run: |
           ./gradlew --stacktrace :app:assembleOssRelease
 
       - name: Collect and verify release assets
         run: |
-          python3 buildScript/release_assets.py app/build/outputs/apk/oss/release dist preview
+          python3 buildScript/release_assets.py app/build/outputs/apk/oss/release dist stable
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
@@ -110,7 +118,10 @@ jobs:
           retention-days: 1
 
   publish:
-    name: 发布 预览 发布
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    name: 发布正式版
     runs-on: ubuntu-latest
     needs:
       - build
@@ -131,16 +142,22 @@ jobs:
           set -euo pipefail
           VERSION_NAME=$(sed -n 's/^VERSION_NAME=//p' nb4a.properties | tr -d '\r[:space:]')
           TAG="v${VERSION_NAME}"
-          echo "Publishing release with clean version tag: $TAG"
-          
-          # Delete existing release with same tag if any
-          gh release delete "$TAG" --yes --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
-          git push --delete origin "$TAG" 2>/dev/null || true
-          
-          bash buildScript/release_notes.sh "$VERSION_NAME" > /tmp/release_notes.md || echo "Throne for Android $TAG" > /tmp/release_notes.md
+          echo "Publishing stable release: $TAG"
+
+          # Never publish over an existing tag, including an older stable release.
+          tag_status=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || tag_status=$?
+          if [ "$tag_status" -ne 2 ]; then
+            echo "::error::Could not verify that $TAG is unused. No release was published."
+            exit 1
+          fi
+
+          test -s dist/throne-update.json
+          bash buildScript/release_notes.sh "$VERSION_NAME" > /tmp/release_notes.md
           
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
+            --latest \
             --title "$TAG" \
             --notes-file /tmp/release_notes.md

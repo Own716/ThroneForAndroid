@@ -7,12 +7,14 @@ import io.nekohasekai.sagernet.outbound.OutboundFactory
 import io.nekohasekai.sagernet.outbound.common.DnsTunnels
 import io.nekohasekai.sagernet.outbound.common.TLS_UNSAFE_FINGERPRINT
 import io.nekohasekai.sagernet.outbound.common.stripXrayDialerState
+import io.nekohasekai.sagernet.outbound.common.xrayDialerProxyTags
 import io.nekohasekai.sagernet.outbound.common.xrayDownloadLeg
 import io.nekohasekai.sagernet.outbound.common.xrayNetworks
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.json.JsonWriter
+import io.nekohasekai.sagernet.outbound.json.jsonObjectOf
 import io.nekohasekai.sagernet.outbound.link.Base64Strict
 import io.nekohasekai.sagernet.outbound.link.LinkCodec
 import io.nekohasekai.sagernet.outbound.link.LinkParser
@@ -65,13 +67,18 @@ object ProfileImport {
     /** The size cap of a compressed vpn:// payload (SubscriptionParser.cpp). */
     private const val MAX_VPN_PAYLOAD = 16L * 1024 * 1024
 
-    /** [ctx] carries the global settings validate reads (SettingsMapper.buildContext()). */
+    /**
+     * [ctx] carries the global settings validate reads (SettingsMapper.buildContext()). [fileName] is the base name of
+     * the file [text] came from, "" for other text: it names the profile of a file that holds just one and gives it no
+     * name of its own.
+     */
     @JvmStatic
     @JvmOverloads
     fun parse(
         text: String,
         preference: OutboundFactory.XrayVlessPreference = OutboundFactory.DEFAULT_XRAY_VLESS_PREFERENCE,
         ctx: BuildContext = BuildContext.DEFAULT,
+        fileName: String = "",
     ): Result {
         var body = Scan.trim(text)
         if (body.isEmpty()) return Result(emptyList(), emptyList())
@@ -82,8 +89,9 @@ object ProfileImport {
         } else if (Scan.looksLikeUrlSafeBase64(body)) {
             Scan.decodeBase64UrlSafe(body)?.let { body = it }
         }
-        val parser = Parser(preference, ctx)
+        val parser = Parser(preference, ctx, fileName.trim())
         parser.document(body, allowBase64 = false, needParse = true, depth = 0)
+        parser.finish()
         return Result(parser.produced, parser.reports)
     }
 
@@ -357,9 +365,18 @@ object ProfileImport {
             differs(reality, "mldsa65Verify", s.reality.mldsa65Verify)
     }
 
-    private class Parser(private val preference: OutboundFactory.XrayVlessPreference, private val ctx: BuildContext) {
+    private class Parser(
+        private val preference: OutboundFactory.XrayVlessPreference,
+        private val ctx: BuildContext,
+        private val fileName: String,
+    ) {
         val produced = ArrayList<Outbound>()
         val reports = ArrayList<ParseReport>()
+
+        /** Parser::finish: names a lone unnamed profile after the file. */
+        fun finish() {
+            if (fileName.isNotEmpty() && produced.size == 1) setNameIfEmpty(produced[0], fileName)
+        }
 
         /** [source] is a function: labels are only built for items that have something to report. */
         private fun report(source: () -> String, imported: Boolean, issues: List<Issue>) {
@@ -457,13 +474,14 @@ object ProfileImport {
                 return
             }
 
+            // At depth 0 the whole file is this one config.
             if (looksLikeOvpnConfig(text)) {
-                openVpnFile(text)
+                openVpnFile(text, if (depth == 0) fileName else "")
                 return
             }
 
             if (looksLikeOpenConnectProfile(text)) {
-                openConnectProfile(text)
+                openConnectProfile(text, if (depth == 0) fileName else "")
                 return
             }
 
@@ -612,9 +630,42 @@ object ProfileImport {
                 accept(custom, custom != null, ArrayList()) { xrayConfigSource(cfg.string("remarks"), 1) }
                 return
             }
-            for ((i, o) in outbounds.withIndex()) {
-                val out = o as? JsonObject ?: continue
-                xrayOutbound(out, i + 1)
+            // An outbound another one dials through is a link of that chain, not a server of its own.
+            val objects = outbounds.map { it as? JsonObject ?: JsonObject() }
+            val dialers = objects.map { xrayDialerProxyTags(it) }
+            val byTag = HashMap<String, Int>()
+            val linked = HashSet<String>()
+            for ((i, out) in objects.withIndex()) {
+                val tag = out.string("tag")
+                dialers[i].filterTo(linked) { it != tag }
+                if (tag.isNotEmpty()) byTag.putIfAbsent(tag, i)
+            }
+            for ((i, out) in objects.withIndex()) {
+                val index = i + 1
+                val tag = out.string("tag")
+                if (out.isEmpty() || isXrayInfraProtocol(out.string("protocol"))) continue
+                if (tag.isNotEmpty() && tag in linked) continue
+                val chain = JsonArray.of(out)
+                val seen = hashSetOf(tag)
+                val pending = ArrayDeque(dialers[i])
+                while (pending.isNotEmpty()) {
+                    val next = pending.removeFirst()
+                    if (next in seen) continue
+                    val at = byTag[next] ?: continue
+                    seen.add(next)
+                    chain.add(objects[at])
+                    pending.addAll(dialers[at])
+                }
+                if (chain.size == 1) {
+                    xrayOutbound(out, index)
+                    continue
+                }
+                // Only the outbounds go: with no routing Xray sends everything to the first one, the head of the chain.
+                val custom = Custom()
+                custom.subtype = Custom.CUSTOM_XRAY_FULL_CONFIG
+                custom.config = JsonWriter.writeIndented(jsonObjectOf("outbounds" to chain))
+                if (tag.isNotEmpty()) custom.name = tag
+                accept(custom, true, ArrayList()) { xraySource(tag, index) }
             }
         }
 
@@ -664,10 +715,9 @@ object ProfileImport {
         }
 
         /**
-         * #88 (Android only): an outbound that dials through a sibling (`sockopt.dialerProxy`, `proxySettings.tag`)
-         * only runs next to it, so the config stays one profile when it has exactly one egress: a proxy outbound no
-         * sibling dials through. Several egresses sharing a dialer (a fragmenting freedom, say) are separate servers
-         * and split as on the desktop.
+         * #88 (Android only): a config whose one egress (a proxy outbound no sibling dials through) dials through a
+         * sibling (`sockopt.dialerProxy`, `proxySettings.tag`) stays one profile, routing included. Otherwise it splits
+         * as on the desktop: each egress becomes a profile, with its dialerProxy chain as an outbounds-only full config.
          */
         private fun keepsWhole(outbounds: JsonArray): Boolean {
             val objects = outbounds.mapNotNull { it as? JsonObject }
@@ -812,18 +862,22 @@ object ProfileImport {
             }
         }
 
-        /** Parser::openVpnFile (SubscriptionParser.cpp). */
-        private fun openVpnFile(text: String) {
+        /**
+         * Parser::openVpnFile (SubscriptionParser.cpp): [fallbackName] is set before the parse, so the config's friendly
+         * name overrides it and the server host only fills an empty one.
+         */
+        private fun openVpnFile(text: String, fallbackName: String) {
             val problems = ArrayList<String>()
             val openVpn = OpenVpn()
+            openVpn.name = fallbackName
             val issues = ArrayList<Issue>()
             val ok = guarded(issues) { openVpn.parseOvpnConfig(text, problems) }
             appendImporterNotes(issues, problems, ok)
             accept(openVpn, ok, issues) { namedFileSource(vtr(R.string.validation_import_kind_openvpn), openVpn.name) }
         }
 
-        /** Parser::openConnectProfile (SubscriptionParser.cpp). */
-        private fun openConnectProfile(text: String) {
+        /** Parser::openConnectProfile (SubscriptionParser.cpp); [fallbackName] as in [openVpnFile]. */
+        private fun openConnectProfile(text: String, fallbackName: String) {
             val problems = ArrayList<String>()
             val kind = vtr(R.string.validation_import_kind_openconnect)
             if (text.contains("<AnyConnectProfile") || text.contains("<ServerList")) {
@@ -841,6 +895,7 @@ object ProfileImport {
                 return
             }
             val openConnect = OpenConnect()
+            openConnect.name = fallbackName
             val issues = ArrayList<Issue>()
             val ok = guarded(issues) { openConnect.parseOpenConnectProfile(text, problems) }
             appendImporterNotes(issues, problems, ok)

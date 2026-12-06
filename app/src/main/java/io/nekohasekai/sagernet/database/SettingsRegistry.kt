@@ -366,6 +366,8 @@ object SettingsRegistry {
     /** Empty = 500ms. */
     @JvmField val WARP_API_TLS_FRAGMENT_FALLBACK_DELAY =
         string("warp_api_tls_fragment_fallback_delay", "", SettingValidators::isDurationOrEmpty)
+    /** Find WARP endpoint: the node filter's text, e.g. "!DME" (NodeFilter.parse). */
+    @JvmField val WARP_FINDER_NODE_FILTER = string("warp_finder_node_filter", "")
 
     // ------------------------------------------------------------------------------------------------ core
 

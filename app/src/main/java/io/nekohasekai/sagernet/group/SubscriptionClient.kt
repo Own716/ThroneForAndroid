@@ -114,16 +114,14 @@ object SubscriptionClient {
      */
     fun importRefusal(gid: Long): String? {
         val target = if (gid > 0) gid else GroupRepo.currentId()
-        return ProfileManager.checkTarget(target)?.let { refusalText(it, move = false) }
+        return ProfileManager.checkTarget(target)?.let { refusalText(it) }
     }
 
-    /** The text of a [ProfileManager.TargetRefusal]; a [move] says so where the desktop's move menu does. */
-    fun refusalText(refusal: ProfileManager.TargetRefusal, move: Boolean): String = app.getString(
+    /** The text of a [ProfileManager.TargetRefusal] (ImportTargetRefusalText, moveRefusalText). */
+    fun refusalText(refusal: ProfileManager.TargetRefusal): String = app.getString(
         when (refusal) {
             ProfileManager.TargetRefusal.NOT_FOUND -> R.string.import_target_gone
             ProfileManager.TargetRefusal.ARCHIVED -> R.string.import_target_archived
-            ProfileManager.TargetRefusal.SUBSCRIPTION ->
-                if (move) R.string.profiles_move_target_subscription else R.string.import_target_subscription
             ProfileManager.TargetRefusal.BUSY -> R.string.profiles_move_source_updating
         }
     )
@@ -191,22 +189,32 @@ object SubscriptionClient {
     /** What [importText] stored, and whether the import box (a popup report) already said so; or why it [refused]. */
     class TextImport(val count: Int, val reported: Boolean, val refused: String? = null)
 
+    /** One document to import: [text], and [name], the base name of the file it came from ("" for other text). */
+    class ImportFile(val text: String, val name: String = "")
+
+    /** ImportText: [importFiles] of one document. */
+    suspend fun importText(text: String, gid: Long = -1L, fileName: String = ""): TextImport =
+        importFiles(listOf(ImportFile(text, fileName)), gid)
+
     /**
-     * ImportText: the profiles of [text] appended to group [gid] (the current group when not positive), through a
-     * file under cacheDir/import (binder transactions are capped); returns the outcome once imported. Nothing is
-     * imported into a group [importRefusal] names.
+     * ImportFiles: the profiles of [files] appended to group [gid] (the current group when not positive) as one import,
+     * each document through a file under cacheDir/import (binder transactions are capped); returns the outcome once
+     * imported. Nothing is imported into a group [importRefusal] names. Each name feeds ProfileImport.parse.
      */
-    suspend fun importText(text: String, gid: Long = -1L): TextImport = withContext(Dispatchers.IO) {
-        if (text.isBlank()) return@withContext TextImport(0, false)
+    suspend fun importFiles(files: List<ImportFile>, gid: Long = -1L): TextImport = withContext(Dispatchers.IO) {
+        val documents = files.filter { it.text.isNotBlank() }
+        if (documents.isEmpty()) return@withContext TextImport(0, false)
         val target = if (gid > 0) gid else GroupRepo.currentId()
         importRefusal(target)?.let { return@withContext TextImport(0, false, refused = it) }
         val dir = File(app.cacheDir, SubscriptionQueue.IMPORT_DIR)
-        val file = File(dir, UUID.randomUUID().toString() + ".txt")
-        val countFile = File(file.path + SubscriptionQueue.IMPORT_COUNT_SUFFIX)
+        val paths = documents.map { File(dir, UUID.randomUUID().toString() + ".txt") }
+        val countFile = File(paths[0].path + SubscriptionQueue.IMPORT_COUNT_SUFFIX)
         try {
             dir.mkdirs()
-            file.writeText(text)
-            CoreServiceClient.call { it.importFile(file.absolutePath, target) }
+            for ((i, document) in documents.withIndex()) paths[i].writeText(document.text)
+            CoreServiceClient.call {
+                it.importFiles(paths.map { path -> path.absolutePath }.toTypedArray(), target, documents.map { d -> d.name }.toTypedArray())
+            }
             val lines = countFile.takeIf { it.exists() }?.readLines().orEmpty()
             val count = lines.firstOrNull()?.trim()?.toIntOrNull() ?: 0
             if (count > 0) GroupRepo.postReload(target)
@@ -215,7 +223,7 @@ object SubscriptionClient {
             failed(target, e)
             TextImport(0, false)
         } finally {
-            file.delete()
+            for (path in paths) path.delete()
             countFile.delete()
         }
     }

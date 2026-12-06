@@ -139,7 +139,6 @@
     <string name="save">Сохранить</string>
     <string name="discard">Не сохранять</string>
 <string name="no_proxies_found">В ссылке не найдено прокси-серверов</string>
-<string name="no_proxies_found_in_file">В файле не найдено прокси-серверов</string>
 <string name="not_connected">Не подключен</string>
 <string name="off">Выключенный</string>
 <string name="on">Включено</string>
@@ -313,7 +312,6 @@
     <string name="speed_test_confirm_title">Run speed test?</string>
     <string name="speed_test_confirm_message">Speed testing can use significant data. Profiles are tested one at a time through their own proxy.</string>
 
-    <string name="profile_share_config">Конфигурация</string>
     <string name="disconnect">Отключиться</string>
     <string name="navigation_open_drawer">Открыть панель навигации</string>
     <string name="navigation_back">Назад</string>
@@ -763,9 +761,9 @@
     <string name="hop_ref_front">%1$s (фронтовый прокси)</string>
     <string name="hop_ref_landing">%1$s (посадочный прокси)</string>
     <string name="grp_route_profile">Маршрутизирующий профиль</string>
-    <string name="grp_route_profile_default">По умолчанию (%1$s)</string>
+    <string name="grp_route_profile_default">Глобальный (%1$s)</string>
     <string name="grp_route_profile_from_subscription">%1$s (из этой подписки)</string>
-    <string name="grp_route_profile_tip">«По умолчанию» следует меню «Маршруты»</string>
+    <string name="grp_route_profile_tip">«Глобальный» следует меню «Маршруты»</string>
     <string name="grp_more_options">Другие параметры</string>
     <string name="grp_move_down">Переместить вниз</string>
     <string name="grp_move_up">Переместить вверх</string>
@@ -943,8 +941,6 @@
     <string name="profile_row_traffic">Отдано %1$s, получено %2$s</string>
     <string name="profile_row_upload">Отправка %s</string>
     <string name="profiles_copy_links">Копировать ссылки</string>
-    <string name="profiles_copy_share_links">Ссылки для обмена</string>
-    <string name="profiles_copy_throne_links">Ссылки Throne</string>
     <string name="qr_too_large">Ссылки не помещаются в один QR-код.</string>
     <string name="profiles_delete_failed">Не удалось удалить профили.</string>
     <string name="profiles_empty">В этой группе нет профилей</string>
@@ -954,10 +950,8 @@
     <string name="profiles_more_options">Другие параметры</string>
     <string name="profiles_move_down">Переместить вниз</string>
     <string name="profiles_move_to_group">Переместить в группу</string>
-    <string name="import_target_subscription">Эта группа — подписка: при следующем обновлении импортированные в неё профили будут удалены. Выберите другую группу и импортируйте снова.</string>
     <string name="import_target_archived">Эта группа в архиве. Выберите другую группу и импортируйте снова.</string>
     <string name="import_target_gone">Этой группы больше не существует.</string>
-    <string name="profiles_move_target_subscription">При следующем обновлении группы-подписки перемещённые в неё профили будут удалены. Выберите другую группу.</string>
     <string name="profiles_move_source_updating">Подписка этой группы обновляется. Повторите попытку, когда обновление завершится.</string>
     <string name="profiles_move_up">Переместить вверх</string>
     <string name="profiles_no_duplicates">Дублирующиеся профили не найдены.</string>
@@ -972,6 +966,12 @@
     <string name="profiles_resolve_domain">Разрешить домен</string>
     <string name="profiles_running_kept">Работающий профиль сохранён.</string>
     <string name="profiles_select_all">Выбрать все</string>
+    <string name="profiles_invert_selection">Инвертировать выбор</string>
+    <string name="share_qr_link">QR-код и ссылка</string>
+    <string name="copy_link">Копировать ссылку</string>
+    <string name="copy_deep_link">Копировать deep link</string>
+    <string name="deep_link">Deep link</string>
+    <string name="export_config">Экспортировать конфиг</string>
     <string name="profiles_show_out_ip">Выходной IP</string>
     <string name="profiles_show_speed">Скорость</string>
     <string name="profiles_sort">Сортировка</string>
@@ -1126,8 +1126,8 @@
     <string name="route_rule_ip_version">Версия IP</string>
     <string name="route_rule_lines_hint">По одной записи в строке</string>
     <string name="route_rule_missing_server">Сервер отсутствует (#%d)</string>
-    <string name="route_outbound_no_exit">Прокси без выхода</string>
-    <string name="route_outbound_no_exit_hint">Отличается от «Прокси» только при включённом выходе (Настройки › Маршрутизация › Выход): эти сайты идут в обход него и выходят через выбранный профиль.</string>
+    <string name="route_outbound_no_exit">В обход WARP</string>
+    <string name="route_outbound_no_exit_hint">Как «Прокси», но в обход WARP, пока он включён.</string>
     <string name="route_rule_name">Имя</string>
     <string name="route_rule_network">Сеть</string>
     <string name="route_rule_no_drop">Без drop</string>
@@ -1158,7 +1158,7 @@
     <string name="route_rule_source_port_range">Диапазон портов источника</string>
     <string name="route_rule_strategy">Стратегия разрешения</string>
     <string name="route_rule_title">Маршрутное правило</string>
-    <string name="route_rule_unknown_rule_sets">Неизвестные наборы правил: %s\n\nВыберите имена из списка наборов правил или укажите URL файла .srs.</string>
+    <string name="route_rule_unknown_rule_sets">Неизвестные наборы правил: %s\n\nВыберите имена из списка наборов правил или укажите URL файла .srs или .json.</string>
     <string name="route_rule_unset">Не задано</string>
     <string name="route_rule_wifi_bssid">Wi-Fi BSSID</string>
     <string name="route_rule_wifi_ssid">Wi-Fi SSID</string>
@@ -1184,12 +1184,12 @@
     <string name="route_updating_n">Обновление (%1$d / %2$d)</string>
     <string name="rule_set_add_url">Добавить URL</string>
     <string name="rule_set_add_url_hint">https://…/name.srs</string>
-    <string name="rule_set_add_url_invalid">Введите http(s) URL файла .srs</string>
-    <string name="rule_set_catalog_empty">Список наборов правил недоступен. Используйте «Обновить список репозиториев» на экране Маршрутизация или добавьте URL .srs.</string>
+    <string name="rule_set_add_url_invalid">Введите http(s) URL файла .srs или .json</string>
+    <string name="rule_set_catalog_empty">Список наборов правил недоступен. Используйте «Обновить список репозиториев» на экране Маршрутизация или добавьте URL .srs или .json.</string>
     <string name="rule_set_picker_title">Наборы правил</string>
     <string name="rule_set_search">Поиск наборов правил…</string>
     <string name="rule_set_unknown">Неизвестно: нет в списке наборов правил</string>
-    <string name="rule_set_url_source">URL .srs · %s</string>
+    <string name="rule_set_url_source">URL · %s</string>
     <string name="ruleset_mirror">Зеркало удалённых наборов правил</string>
     <string name="save_fallback_message">На этом устройстве нет выбора документов, файл будет сохранён как:\n%1$s</string>
     <string name="save_fallback_title">Нет выбора файлов</string>
@@ -1268,6 +1268,8 @@
     <string name="subs_unknown_action">Неизвестное действие группы: %1$s</string>
     <string name="subs_working_kept">Работает, поэтому сохранён вместо удаления:\n%1$s</string>
     <string name="test_connect_ok">Подключение ОК</string>
+    <string name="test_unknown">Неизвестно</string>
+    <string name="test_unknown_hint">Во время теста сеть была недоступна, поэтому о профиле ничего не известно.</string>
     <string name="test_engine_fg_busy">Работаем в фоне…</string>
     <string name="test_engine_fg_subscriptions">Обновление подписок…</string>
     <string name="test_engine_ip_current_unsupported">IP-тест текущего соединения не поддерживается</string>
@@ -1352,7 +1354,6 @@
     <string name="test_panel_title">%1$s · %2$s</string>
     <string name="test_panel_unnamed">Профиль %d</string>
     <string name="test_panel_working">Работает</string>
-    <string name="throne_link">Ссылка Throne</string>
     <string name="tls_fragment">Фрагментация TLS Client Hello</string>
     <string name="tls_fragment_fallback_delay">Задержка отката фрагментации</string>
     <string name="tls_record_fragment">Фрагментация записей TLS</string>
@@ -1430,6 +1431,9 @@
     <string name="use_dns_object">Использовать пользовательский объект DNS</string>
     <string name="use_dns_object_sum">Заменить весь раздел DNS объектом ниже</string>
     <string name="use_mozilla_certs">Использовать хранилище сертификатов Mozilla</string>
+    <string name="use_network_gateway">Использовать шлюз сети</string>
+    <string name="use_network_gateway_sum">Подключаться к шлюзу текущей сети вместо адреса сервера</string>
+    <string name="network_gateway">Шлюз сети</string>
     <string name="xray_use_system_ca">Доверять системным сертификатам в Xray</string>
     <string name="xray_use_system_ca_sum">Xray проверяет серверы только по встроенным корневым сертификатам. Включите, чтобы также доверять системным корневым сертификатам Android; сертификаты, установленные вами самостоятельно, не учитываются. Профиль или конфигурация Xray, где useSystemCA задан явно, сохраняет своё значение.</string>
     <string name="use_quic">Использовать QUIC</string>
@@ -1632,12 +1636,6 @@
     <string name="xray_vless_preference">Настройки VLESS для Xray</string>
     <string name="xray_vless_xhttp_and_reality">XHTTP и REALITY</string>
     <string name="xray_vless_xhttp_only">Только XHTTP</string>
-    <plurals name="added">
-        <item quantity="one">Добавлен</item>
-        <item quantity="few">Добавлено %d прокси</item>
-        <item quantity="many">Добавлено %d прокси</item>
-        <item quantity="other">Добавлено %d прокси</item>
-    </plurals>
     <plurals name="autosel_milliseconds">
         <item quantity="one">%d мс</item>
         <item quantity="few">%d мс</item>
@@ -1864,13 +1862,9 @@
     <string name="subs_filtered_out">Отфильтровано профилей: %1$d.</string>
     <string name="subs_filtered_all_aborted">Фильтры группы %1$s отсеивают все профили подписки (%2$d), поэтому группа оставлена без изменений.</string>
     <string name="subs_filter_ignored">Проигнорирован недопустимый фильтр имён %1$s: %2$s</string>
-    <string name="grp_show_info_card">Карточка сведений о подписке</string>
-    <string name="grp_show_info_card_tip">Показывать трафик, срок действия, ссылки провайдера и его объявление над профилями</string>
+    <string name="grp_hide_card">Скрыть карточку подписки</string>
     <string name="subs_announcement_from">Объявление от %1$s: %2$s</string>
-    <string name="subinfo_portal">Портал</string>
     <string name="subinfo_support">Поддержка</string>
-    <string name="subinfo_portal_tip">Сайт / портал: %s</string>
-    <string name="subinfo_support_tip">Техподдержка: %s</string>
     <string name="subinfo_expired">Истекла</string>
     <string name="subinfo_minutes_left">Осталось %d мин</string>
     <string name="subinfo_hours_minutes_left">Осталось %1$d ч %2$d мин</string>
@@ -1880,6 +1874,8 @@
     <string name="subinfo_no_app">Нет приложения, способного открыть %s</string>
     <string name="subinfo_details">Сведения о подписке</string>
     <string name="subinfo_details_new">Сведения о подписке, новое объявление</string>
+    <string name="subinfo_hide">Скрыть карточку</string>
+    <string name="subinfo_hide_tip">Скрыть эту карточку; вернуть её можно в настройках группы</string>
     <string name="subinfo_label_provider">Провайдер</string>
     <string name="subinfo_label_traffic">Трафик</string>
     <string name="subinfo_traffic_used">Использовано %1$s из %2$s (%3$d%%)</string>
@@ -2572,13 +2568,14 @@
     <string name="validation_route_outbound_invalid">Недопустимый исходящий; выберите другой.</string>
     <string name="validation_route_outbound_missing">Профиль исходящего больше не существует; выберите другой.</string>
     <string name="validation_route_outbound_unroutable">Правила маршрутизации не могут использовать «%1$s»: профили с дополнительным ядром и полные конфигурации не поддерживаются. Выберите другой исходящий.</string>
+    <string name="validation_route_outbound_xray_full_config_group">Полную конфигурацию Xray можно использовать в правиле только без входного и выходного прокси группы.</string>
     <string name="validation_route_outbound_chain_empty">В цепочке «%1$s» нет звеньев; выберите другой исходящий.</string>
     <string name="validation_route_outbound_chain_hop">Правила маршрутизации не могут использовать цепочку «%1$s»: одно из её звеньев отсутствует, является другой цепочкой, профилем с дополнительным ядром или полной конфигурацией. Выберите другой исходящий.</string>
     <string name="validation_route_port_range_field">Диапазон указывается в port_range в виде 1000:2000.</string>
     <string name="validation_route_source_port_range_field">Диапазон указывается в source_port_range в виде 1000:2000.</string>
     <string name="validation_route_process_name_path">Пишите только имя файла программы, например chrome.exe; имя с путём никогда не совпадёт. Для полного пути используйте условие «Путь процесса».</string>
     <string name="validation_route_process_path_absolute">Пишите полный путь, например C:\\Program Files\\App\\app.exe или /usr/bin/app.</string>
-    <string name="validation_route_rule_set_unknown">Неизвестный набор правил. Используйте встроенное имя вроде geosite-google или http(s) URL двоичного файла .srs.</string>
+    <string name="validation_route_rule_set_unknown">Неизвестный набор правил. Используйте встроенное имя, например geosite-google, или http(s) URL файла набора правил .srs или .json.</string>
     <string name="validation_route_fragment_exclusive">Правило route-options не может одновременно включать tls_fragment и tls_record_fragment; оставьте один из них или используйте правило route, которое допускает оба.</string>
     <string name="validation_route_options_empty">Правило route-options должно задавать хотя бы один параметр: override_address, override_port, tls_fragment, tls_record_fragment или tls_spoof.</string>
     <string name="validation_route_fallback_delay_unused">Не действует, пока tls_fragment выключен.</string>
@@ -2869,6 +2866,7 @@
     <string name="chain_step_selector">Цепочки с автовыбором нельзя проверить по звеньям; проверьте вместо этого его участников</string>
     <string name="autosel_status_paused_upstream">Автовыбор на паузе — нет сетевого соединения или звенья цепочки перед ним не работают (удерживается %d проф.)</string>
     <string name="autosel_notice_exhausted_upstream">Все запущенные профили перестали работать через звенья перед ним — пересборка со следующими кандидатами.</string>
+    <string name="validation_route_outbound_selector">Профили автовыбора нельзя использовать как outbound правила маршрутизации. Они по своей природе слишком тяжелые для вспомогательных outbound.</string>
     <string name="validation_route_outbound_chain_selector">Правила маршрутизации не могут использовать цепочку «%1$s»: в ней есть автовыбор, поэтому её можно только запустить. Выберите другой исходящий.</string>
     <string name="route_outbound_chain_selector">Профиль маршрутизации направляет трафик в %1$s, где есть автовыбор; такую цепочку можно только запустить, но не использовать в правилах маршрутизации</string>
     <string name="xray_full_config_tag_clash">Пользовательская конфигурация Xray использует тег «%1$s», который Throne также создаёт для другого профиля Xray; переименуйте его в пользовательской конфигурации</string>
@@ -2917,13 +2915,11 @@
     <string name="vpn_auth_gone">Этот запрос входа больше не ожидает ответа.</string>
     <string name="vpn_auth_no_browser">Нет приложения, которое может открыть этот адрес.</string>
     <plurals name="test_inconclusive">
-        <item quantity="one">Не удалось проверить %d профиль: сеть была недоступна. Прежний результат сохранён.</item>
-        <item quantity="few">Не удалось проверить %d профиля: сеть была недоступна. Прежние результаты сохранены.</item>
-        <item quantity="many">Не удалось проверить %d профилей: сеть была недоступна. Прежние результаты сохранены.</item>
-        <item quantity="other">Не удалось проверить %d профилей: сеть была недоступна. Прежние результаты сохранены.</item>
+        <item quantity="one">Не удалось проверить %d профиль: сеть была недоступна.</item>
+        <item quantity="few">Не удалось проверить %d профиля: сеть была недоступна.</item>
+        <item quantity="many">Не удалось проверить %d профилей: сеть была недоступна.</item>
+        <item quantity="other">Не удалось проверить %d профилей: сеть была недоступна.</item>
     </plurals>
-    <string name="test_inconclusive_retest">Перепроверить</string>
-    <string name="test_panel_action_retest">Проверить непроверенные (%d)</string>
     <string name="route_rule_tls_fragment_handshake">Хэндшейк</string>
     <string name="route_rule_tls_fragment_records">Записи</string>
     <string name="route_rule_tls_fragment_both">Хэндшейк + записи</string>
@@ -2963,6 +2959,7 @@
     <string name="endpoint_blocker_missing">Профиль больше не существует</string>
     <string name="endpoint_blocker_no_server">У профилей типа %1$s нет единого адреса сервера для замены</string>
     <string name="endpoint_blocker_realm">У профилей Hysteria2 с realm нет фиксированного адреса сервера для замены</string>
+    <string name="endpoint_blocker_gateway">У профилей SOCKS, использующих шлюз сети, нет фиксированного адреса сервера, который можно заменить</string>
     <string name="endpoint_log_own_address">%1$s подключается к собственному адресу: %2$s</string>
     <string name="resolver_iplist_gone">список IP резолверов больше не существует</string>
     <string name="resolver_iplist_empty">список IP резолверов «%1$s» пуст</string>
@@ -2981,6 +2978,7 @@
     <string name="scan_base_tunnel_unusable">Этот профиль DNS-туннеля нельзя использовать для поиска резолверов</string>
     <string name="scan_blocker_no_server">У профилей типа %1$s нет единого сервера для сканирования</string>
     <string name="scan_blocker_realm">У профилей Hysteria2 с realm нет фиксированного сервера для сканирования</string>
+    <string name="scan_blocker_gateway">У профилей SOCKS, использующих шлюз сети, нет фиксированного сервера для сканирования</string>
     <string name="scan_error_already_running">Сканирование уже выполняется</string>
     <string name="scan_error_gone">Сканирование больше не существует</string>
     <string name="scan_error_profile_unusable">Профиль сканирования нельзя использовать</string>
@@ -3055,6 +3053,7 @@
     <string name="scan_warp_log_no_answer">Ни одна конечная точка не ответила на хэндшейк WARP; возможно, эта сеть его блокирует</string>
     <string name="scan_warp_log_junk_no_data">Конечные точки отвечали только с мусорными пакетами AmneziaWG, и данные через них не прошли</string>
     <string name="scan_warp_log_no_data">Конечные точки ответили на хэндшейк, но данные через них не прошли</string>
+    <string name="scan_warp_log_slow_pass">Пока ничего не подтверждено; повторный поиск с увеличенным временем ожидания</string>
     <string name="scan_notify_finder">Поиск конечных точек WARP</string>
     <string name="scan_notify_resolver">Поиск резолверов</string>
     <string name="scan_notify_title">%1$s · %2$s</string>
@@ -3364,7 +3363,12 @@
     <string name="scan_finder_placeholder">Здесь появятся рабочие конечные точки</string>
     <string name="scan_finder_search_again">Искать снова</string>
     <string name="scan_finder_use">Использовать</string>
+    <string name="scan_finder_filter">Фильтр</string>
+    <string name="scan_finder_filter_hint">Узлы, например FRA или !DME</string>
+    <string name="scan_finder_filter_tip">Конечные точки вне фильтра становятся серыми, а поиск продолжается.</string>
+    <string name="scan_finder_all_filtered">Все найденные конечные точки вне фильтра узлов</string>
     <string name="scan_column_endpoint">Конечная точка</string>
+    <string name="scan_column_node">Узел</string>
     <string name="scan_column_address">Адрес</string>
     <string name="scan_column_port">Порт</string>
     <string name="scan_column_loss">Потери</string>

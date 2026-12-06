@@ -224,7 +224,7 @@ internal object SubscriptionRefresh {
         }
 
         SubscriptionRouteRebind.rebind(gid, removed, snapshot.routeNames)
-        // The subscription's own order replaced a sorted group's above (an unsorted one keeps its arrangement).
+        // The subscription's order replaced the list and the arrangement above; a kept sort places the rows again.
         if (disturbed.isNotEmpty() || ProfileManager.memberIds(gid) != snapshot.membersBefore) GroupSort.resortLater(gid)
         // Stamped only once the update went through, so an interrupted one is retried instead of counting as fresh.
         if (!urlChanged(gid, url)) {
@@ -449,14 +449,20 @@ internal object SubscriptionRefresh {
     /**
      * importDocuments (GroupUpdater.cpp): a plain import into [gid] (<= 0: the current group). With problems the
      * import box goes out as a popup report; [emptyReason] replaces the generic "nothing found" when nothing is stored.
+     * [fileNames]: each document's file base name, see [ProfileImport.parse].
      */
-    suspend fun importDocuments(gid: Long, documents: List<String>, emptyReason: String = ""): ImportResult {
+    suspend fun importDocuments(
+        gid: Long,
+        documents: List<String>,
+        emptyReason: String = "",
+        fileNames: List<String> = emptyList(),
+    ): ImportResult {
         val target = if (gid > 0) gid else GroupRepo.currentId()
         val sink = ImportSink(target, null)
         val report = ImportReport()
         Logs.i(">>>>>>>> " + str(R.string.subs_processing))
-        for (document in documents) {
-            val result = parse(document)
+        for ((i, document) in documents.withIndex()) {
+            val result = parse(document, fileNames.getOrElse(i) { "" })
             report.addAll(result.reports)
             for (outbound in result.outbounds) sink.add(outbound)
         }
@@ -556,8 +562,8 @@ internal object SubscriptionRefresh {
         SubscriptionQueue.error(gid, message)
     }
 
-    private fun parse(body: String): ProfileImport.Result =
-        ProfileImport.parse(body, SettingsMapper.xrayVlessPreference(), SettingsMapper.buildContext())
+    private fun parse(body: String, fileName: String = ""): ProfileImport.Result =
+        ProfileImport.parse(body, SettingsMapper.xrayVlessPreference(), SettingsMapper.buildContext(), fileName)
 
     /** The stored JSON of a type this build cannot parse is kept as is (re-exporting would drop its fields). */
     internal fun contentKey(profile: ProxyEntity): String = SubscriptionReconcile.contentKey(

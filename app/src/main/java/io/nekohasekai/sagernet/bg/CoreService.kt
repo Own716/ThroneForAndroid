@@ -42,7 +42,8 @@ class CoreService : Service() {
 
         override fun importUrl(url: String, gid: Long) = SubscriptionQueue.importUrl(url, gid)
 
-        override fun importFile(path: String, gid: Long) = SubscriptionQueue.importFile(path, gid)
+        override fun importFiles(paths: Array<String>?, gid: Long, fileNames: Array<String>?) =
+            SubscriptionQueue.importFiles(paths?.toList().orEmpty(), gid, fileNames?.toList().orEmpty())
 
         override fun groupAction(gid: Long, action: String): String = SubscriptionQueue.groupAction(gid, action)
 
@@ -87,10 +88,20 @@ class CoreService : Service() {
             return jsonObjectOf("error" to result.error, "targetsChanged" to result.targetsChanged).toCompact()
         }
 
-        override fun startWarpFinder(profileId: Long, draftType: String?, draftJson: String?, gid: Long): String {
-            val (id, error) = ScanEngine.startWarpFinder(profileId, draftType.orEmpty(), draftJson.orEmpty(), gid)
+        override fun startWarpFinder(
+            profileId: Long,
+            draftType: String?,
+            draftJson: String?,
+            gid: Long,
+            nodeFilter: String?,
+        ): String {
+            val (id, error) =
+                ScanEngine.startWarpFinder(profileId, draftType.orEmpty(), draftJson.orEmpty(), gid, nodeFilter.orEmpty())
             return jsonObjectOf("id" to id, "error" to error).toCompact()
         }
+
+        override fun setWarpFinderNodeFilter(id: Long, nodeFilter: String?) =
+            ScanEngine.setWarpFinderNodeFilter(id, nodeFilter.orEmpty())
 
         override fun pauseScan(id: Long) = ScanEngine.pause(id)
 
