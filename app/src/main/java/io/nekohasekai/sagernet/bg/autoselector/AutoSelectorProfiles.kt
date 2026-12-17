@@ -46,7 +46,7 @@ object AutoSelectorProfiles {
 
     /** The ids among [ids] that still exist. */
     fun existing(ids: Collection<Long>): Set<Long> =
-        if (ids.isEmpty()) emptySet() else ProfileManager.getProfiles(ids.distinct()).mapTo(HashSet()) { it.id }
+        ids.distinct().chunked(ProfileManager.CHUNK).flatMapTo(HashSet()) { SagerDatabase.proxyDao.existingIds(it) }
 
     /** RunningSelectorOf (AutoSelectorPlan.cpp): the auto-selector a started [profile] runs, itself or a chain's selector hop. */
     fun runningSelectorOf(profile: ProxyEntity?): ProxyEntity? {
@@ -60,13 +60,13 @@ object AutoSelectorProfiles {
     }
 
     /**
-     * SelectorBehindHops (AutoSelectorPlan.cpp): a chain whose selector hop [selector] has hops above it, or a group
-     * front proxy, so its members dial through fixed hops and a direct test says nothing about them.
+     * SelectorBehindHops (AutoSelectorPlan.cpp): the started [profile]'s selector [selector] has chain hops above it, or
+     * a group front proxy that members from other groups dial through, so a direct test says nothing about them.
      */
     fun selectorBehindHops(profile: ProxyEntity, selector: ProxyEntity): Boolean {
-        if (!profile.isChain()) return false
-        if (profile.requireChain().list.indexOf(selector.id) > 0) return true
-        return (SagerDatabase.groupDao.getById(profile.groupId)?.frontProxyId ?: -1L) > 0
+        if (profile.isChain() && profile.requireChain().list.indexOf(selector.id) > 0) return true
+        if ((SagerDatabase.groupDao.getById(profile.groupId)?.frontProxyId ?: -1L) <= 0) return false
+        return (selector.outbound as? AutoSelector)?.drawsOnlyFrom(profile.groupId) != true
     }
 
     /**
@@ -136,13 +136,16 @@ object AutoSelectorProfiles {
      * measurements, the results stored since the last sweep (manual tests, persisted health) rerank the pool this
      * build takes.
      */
-    suspend fun needsRankingOrRerank(id: Long): Boolean {
-        val selector = load(id) ?: return false
-        val plan = AutoSelectorPlanner(SettingsMapper.selectorStore()).plan(id, selector)
-        if (!plan.ok) return false
-        if (plan.needsRanking) return true
-        writes.withLock { rerank(id) }
-        return false
+    suspend fun needsRankingOrRerank(id: Long): Boolean = writes.withLock {
+        val selector = load(id) ?: return@withLock false
+        // PlanAndRerankAutoSelector: one planner, so the tracked groups are read and parsed once.
+        val planner = AutoSelectorPlanner(SettingsMapper.selectorStore())
+        val plan = planner.plan(id, selector)
+        if (!plan.ok) return@withLock false
+        if (plan.needsRanking) return@withLock true
+        planner.rerank(id, selector)
+        save(id, selector)
+        false
     }
 
     /**

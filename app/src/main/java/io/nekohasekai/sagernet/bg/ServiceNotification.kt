@@ -245,6 +245,7 @@ class ServiceNotification(
     suspend fun refresh(newTitle: String) {
         currentEgressIp = null
         currentEgressCountry = null
+        blocking = false
         updateActions()
         useBuilder {
             title = newTitle
@@ -311,6 +312,33 @@ class ServiceNotification(
             it.setContentText(text)
             if (text == null) it.setProgress(0, 0, false) else it.setProgress(100, percent.coerceAtLeast(0), percent < 0)
             postedSpeed = null
+        }
+        update()
+    }
+
+    /** Stopped behind the kill switch: its title and the one button that turns it off. */
+    suspend fun postBlocking() {
+        service as Context
+        blocking = true
+        updateActions()
+        useBuilder {
+            title = service.getString(R.string.kill_switch_blocking)
+            it.setContentTitle(title)
+            it.setContentText(null)
+            it.setSubText(null)
+            it.setStyle(null)
+            it.setProgress(0, 0, false)
+            try {
+                val method = it.javaClass.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+                method.invoke(it, false)
+            } catch (_: Throwable) {}
+            it.extras.remove("android.requestPromotedOngoing")
+            it.extras.remove("miui.focus.param")
+            it.setCategory(NotificationCompat.CATEGORY_SERVICE)
+            it.priority = NotificationCompat.PRIORITY_LOW
+            postedSpeed = null
+            postedTotal = null
+            postedLiveKey = null
         }
         update()
     }
@@ -523,6 +551,9 @@ class ServiceNotification(
     @Volatile
     private var showDirectSpeed = DataStore.showDirectSpeed
 
+    @Volatile
+    private var blocking = false
+
     private var title: String = title
 
     @Volatile
@@ -603,6 +634,15 @@ class ServiceNotification(
         val canCycle = (ACTION_NEXT in actions || ACTION_PREVIOUS in actions) && ProfileOrder.canCycle(profileId)
         useBuilder {
             it.clearActions()
+            if (blocking) {
+                it.addAction(
+                    broadcastAction(
+                        R.drawable.ic_notification_stop, service.getText(R.string.kill_switch_disable),
+                        Action.KILL_SWITCH_OFF, 6,
+                    )
+                )
+                return@useBuilder
+            }
             for (action in actions) when (action) {
                 ACTION_STOP -> it.addAction(
                     broadcastAction(R.drawable.ic_notification_stop, service.getText(R.string.stop), Action.CLOSE, 1)

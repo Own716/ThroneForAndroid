@@ -47,14 +47,21 @@ class HttpFetchResult(val body: String, private val headers: Headers) {
 /** user_agent2, or the app's own user agent while it is empty (SettingsRepo::GetUserAgent). */
 fun appUserAgent(): String = DataStore.userAgent2.ifBlank { USER_AGENT }
 
-/** App requests use the mixed inbound with net_use_proxy or in proxy service mode (HTTPRequestHelper.cpp:26). */
-fun appRequestsViaProxy(): Boolean = DataStore.netUseProxy || DataStore.serviceMode == Key.MODE_PROXY
+/**
+ * App requests use the mixed inbound with net_use_proxy, in proxy service mode or under the kill switch
+ * (HTTPRequestHelper.cpp RequestUsesMixedInbound).
+ */
+fun appRequestsViaProxy(): Boolean = DataStore.netUseProxy || DataStore.serviceMode == Key.MODE_PROXY || DataStore.killSwitch
 
 /**
- * Whether an app request that would use the proxy fails while no profile runs: only with net_use_proxy (or a
- * request that asks for the proxy itself). The proxy service mode alone goes direct then.
+ * Whether an app request that would use the proxy fails while no profile runs: with net_use_proxy, the kill switch
+ * or a request that asks for the proxy itself. The proxy service mode alone goes direct then.
  */
-fun appRequestsNeedProxy(useProxy: Boolean = false): Boolean = useProxy || DataStore.netUseProxy
+fun appRequestsNeedProxy(useProxy: Boolean = false): Boolean = useProxy || DataStore.netUseProxy || DataStore.killSwitch
+
+/** Why an app request that needs the proxy fails while no profile runs: [fallback] unless the kill switch holds it. */
+fun noProfileRequestError(fallback: Int): String =
+    app.getString(if (DataStore.killSwitch) R.string.kill_switch_blocks_request else fallback)
 
 /** The VPN while it is this app's default network. */
 fun tunnelNetwork(): Network? {
@@ -89,13 +96,16 @@ fun newHttpClient(
         .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
         .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
-    if (viaProxy && DataStore.serviceState.connected) {
+    // The kill switch sends every app request through a running profile, direct ones too (RequestUsesMixedInbound).
+    if ((viaProxy || DataStore.killSwitch) && DataStore.serviceState.connected) {
         if (DataStore.mixedInboundDisabled) {
             builder.viaTunnel()
         } else {
             builder.proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress(LOCALHOST, DataStore.inboundSocksPort)))
             if (DataStore.inboundAuth) SocksAuthenticator.install()
         }
+    } else if (DataStore.killSwitch) {
+        builder.addInterceptor { throw IOException(app.getString(R.string.kill_switch_blocks_request)) }
     }
     if (restrictTls13) {
         builder.connectionSpecs(
@@ -146,7 +156,13 @@ class HttpGetOptions(
 )
 
 /** HTTPResponse: [error] is empty on success; [data] also holds the body of an HTTP error status. */
-class HttpGetResponse(@JvmField val data: ByteArray, private val headers: Headers?, @JvmField val error: String) {
+/** [status] is the HTTP status code of the final response, 0 when none arrived. */
+class HttpGetResponse(
+    @JvmField val data: ByteArray,
+    private val headers: Headers?,
+    @JvmField val error: String,
+    @JvmField val status: Int = 0,
+) {
     val ok: Boolean get() = error.isEmpty()
 
     /** GetHeader: case-insensitive, "" when absent. */
@@ -178,7 +194,7 @@ fun httpGet(url: String, options: HttpGetOptions = HttpGetOptions()): HttpGetRes
         .followSslRedirects(false)
     val connected = DataStore.serviceState.connected
     if (!connected && appRequestsNeedProxy(options.useProxy)) {
-        return HttpGetResponse(ByteArray(0), null, app.getString(R.string.subs_request_proxy_no_profile))
+        return HttpGetResponse(ByteArray(0), null, noProfileRequestError(R.string.subs_request_proxy_no_profile))
     }
     if (connected && (options.useProxy || appRequestsViaProxy())) {
         if (DataStore.mixedInboundDisabled) {
@@ -265,11 +281,12 @@ fun httpGet(url: String, options: HttpGetOptions = HttpGetOptions()): HttpGetRes
                     ?: return HttpGetResponse(
                         ByteArray(0), it.headers,
                         app.getString(R.string.subs_response_too_large, options.maxBytes / (1024 * 1024)),
+                        it.code,
                     )
                 val error = if (it.isSuccessful) "" else app.getString(
                     R.string.subs_http_error, target.toString(), "${it.code} ${it.message}".trim(),
                 )
-                return HttpGetResponse(body, it.headers, error)
+                return HttpGetResponse(body, it.headers, error, it.code)
             }
         }
     } catch (e: Exception) {

@@ -71,6 +71,12 @@ internal class MemberBridges(val singToXray: Boolean, val xrayToSing: Boolean, v
 /** The top-level keys of a side instance's config that would clash with another Xray instance, lower-cased. */
 private val SIDE_INSTANCE_ISOLATED_KEYS = setOf("inbounds", "api", "metrics", "reverse", "env", "geodata")
 
+/** The endpoint types whose switch (the key) opens a TUN device of their own, as the pinned core's options name it. */
+private val SYSTEM_STACK_ENDPOINTS = mapOf(
+    "wireguard" to "system", "openvpn-client" to "system", "openvpn-server" to "system", "openconnect" to "system",
+    "ikev2-client" to "system", "ikev2-server" to "system", "masque" to "system", "masque-client" to "system", "masque-server" to "system", "tailscale" to "system_interface",
+)
+
 /** chainScan (generate.cpp:1204-1213). */
 private class ChainScan {
     var hopCount = 0
@@ -328,6 +334,7 @@ internal class ChainBuilder(
                 state.error = "Custom Xray full config is not valid JSON"
                 return ingressTag
             }
+            io.nekohasekai.sagernet.outbound.common.upgradeXrayConfig(userXrayConfig)
             // A pre-reserved 0 means the caller's reservation failed; reserve again rather than bake in a dead port.
             var port = req.xrayFullConfigPort
             if (port <= 0) port = state.ports.reserve(1, custom.bridgeHost)[0]
@@ -346,15 +353,19 @@ internal class ChainBuilder(
                 "destOverride" to JsonArray.of("http", "tls", "quic"),
                 "routeOnly" to false,
             )
-            // Reads the listener inbounds, so it must run before they are dropped.
-            Custom.routeXrayListenerRulesViaBridge(userXrayConfig)
+            // The bridge takes the place of the listener other clients feed, so the config's routing applies to it unchanged.
+            // Reads the inbounds, so it must run before they are dropped.
+            val listenerAt = Custom.xrayClientListenerIndex(userXrayConfig.array("inbounds"))
+            if (listenerAt >= 0) Custom.takeOverXrayListener(bridgeInbound, userXrayConfig.array("inbounds")[listenerAt] as JsonObject)
             if (req.sideXrayInstance) {
                 // Only what clashes with another instance goes; routing, balancers and observatories stay.
                 for (key in userXrayConfig.keys()) if (key.lowercase() in SIDE_INSTANCE_ISOLATED_KEYS) userXrayConfig.remove(key)
             }
             val inbounds = JsonArray()
             inbounds.add(bridgeInbound)
-            if (!state.forTest) for (item in userXrayConfig.array("inbounds")) inbounds.add(item)
+            if (!state.forTest) {
+                for ((i, item) in userXrayConfig.array("inbounds").withIndex()) if (i != listenerAt) inbounds.add(item)
+            }
             userXrayConfig["inbounds"] = inbounds
             if (ctx.xrayUseSystemCA) {
                 for (outbound in userXrayConfig.array("outbounds")) if (outbound is JsonObject) useXraySystemCA(outbound)
@@ -447,6 +458,8 @@ internal class ChainBuilder(
      * `warp-bypass`, the tag rules name to skip WARP.
      */
     private fun buildSingboxChain(hops: List<Hop>, opts: HopChainOptions) {
+        // Off while a custom DNS object leaves out the dns-ech servers.
+        val echResolverServers = !customDnsObject(ctx, state)
         for (idx in hops.indices) {
             var tag = hopTag(opts.prefix, opts.startSuffix + idx)
             val nextTag = if (idx < hops.size - 1) hopTag(opts.prefix, opts.startSuffix + idx + 1) else ""
@@ -454,17 +467,29 @@ internal class ChainBuilder(
             if (opts.warpWrap && idx == 1) tag = Tags.WARP_BYPASS
             if (opts.markIngress && idx == 0) state.singIngressTags.add(tag)
             val hop = hops[idx]
+            // Only the head hop (and the exit's wrapped outbound) gets a tag rules can name.
+            if (idx == 0 || (opts.warpWrap && idx == 1)) state.collectVpnEndpoint(tag, hop.outbound)
             val result = hop.outbound.buildChecked(ctx)
             if (!result.ok) {
                 state.error += result.error
                 return
             }
             val obj = result.json
+            // A system interface needs a TUN only the VpnService may open; the userspace stack runs the same endpoint.
+            if (TypeAccess.asCustom(hop.outbound) != null) SYSTEM_STACK_ENDPOINTS[obj.string("type")]?.let { obj.remove(it) }
             obj["tag"] = tag
-            state.collectEchQueryName(hop.outbound)
             state.collectDnsTunnelDomains(hop.outbound)
+            // ECH fetches its config list through this key alone; the dns-ech server is direct and rule-free, so it also serves the realm and detour cases below.
+            val echResolver = if (echResolverServers) hopEchResolver(hop.outbound) else ""
+            if (echResolver.isNotEmpty()) {
+                val echTag = echResolverTag(echResolver)
+                state.echResolvers[echTag] = echResolver
+                obj["domain_resolver"] = directDomainResolver(ctx).also { it["server"] = echTag }
+            }
             // Realm reads its STUN resolver off this key only; without it the hosts go through DNS rules (:1356-1358).
-            if (TypeAccess.realmActive(hop.outbound)) obj["domain_resolver"] = jsonObjectOf("server" to Tags.DNS_DIRECT)
+            if (TypeAccess.realmActive(hop.outbound) && !obj.contains("domain_resolver")) {
+                obj["domain_resolver"] = jsonObjectOf("server" to Tags.DNS_DIRECT)
+            }
             val tail = nextTag.isEmpty() && opts.tailDetour.isNotEmpty()
             if (nextTag.isNotEmpty() && opts.link) obj["detour"] = nextTag
             if (tail) obj["detour"] = opts.tailDetour

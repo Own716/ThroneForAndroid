@@ -5,6 +5,8 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.OutboundChecks
+import io.nekohasekai.sagernet.outbound.OutboundFactory
+import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
@@ -14,6 +16,7 @@ import io.nekohasekai.sagernet.outbound.types.AutoSelector
 import io.nekohasekai.sagernet.outbound.types.Chain
 import io.nekohasekai.sagernet.route.OutboundIds
 import io.nekohasekai.sagernet.route.RouteProfile
+import io.nekohasekai.sagernet.route.RouteRule
 import io.nekohasekai.sagernet.route.RuleSets
 import io.nekohasekai.sagernet.route.RuleType
 import io.nekohasekai.sagernet.validation.Empty
@@ -28,8 +31,8 @@ import io.nekohasekai.sagernet.validation.vtr
  * compact with sorted keys, so a config matches the desktop's byte for byte wherever the inputs match.
  *
  * Not generated on Android (desktop-only or out of scope): raw route profiles, the `hijack` / `hijack-dns`
- * inbounds, route_exclude_address_set, TLS spoof, extra cores, auxiliary VPN endpoints and the OpenVPN /
- * OpenConnect tunnel DNS servers, the L3 bridge and Tailscale profiles.
+ * inbounds, route_exclude_address_set, TLS spoof, extra cores, auxiliary VPN endpoints, the L3 bridge and
+ * Tailscale profiles.
  */
 class ConfigGenerator @JvmOverloads constructor(
     private val profiles: ProfileProvider,
@@ -42,24 +45,27 @@ class ConfigGenerator @JvmOverloads constructor(
 
     /**
      * The config for the started profile [profileId]; [landingProxyId] becomes the exit and [frontProxyId] the
-     * entry of the main chain when > 0 (the group's landing / front proxy, generate.cpp:1815-1832). An auto-selector
-     * ignores both: each member is built with the landing / front proxy of the tracked group it came from, the one its
-     * plan checked it against. The bridge ports go to [ports], which the box running the config closes; without one
+     * entry of the main chain when > 0 (the landing / front proxy of its group [groupId], generate.cpp:1815-1832). An
+     * auto-selector also builds each member with the landing / front proxy of the tracked group it came from, the one
+     * its plan checked it against. The bridge ports go to [ports], which the box running the config closes; without one
      * they are leased for the build only. [groupName] names the group when its landing / front proxy is gone.
      */
     @JvmOverloads
     fun build(
         profileId: Long, landingProxyId: Long = -1, frontProxyId: Long = -1, ports: PortLease? = null, groupName: String = "",
+        groupId: Long = -1,
     ): GeneratedConfig {
         val lease = ports ?: PortLease()
         try {
-            return buildLeased(profileId, landingProxyId, frontProxyId, lease, groupName)
+            return buildLeased(profileId, landingProxyId, frontProxyId, lease, groupName, groupId)
         } finally {
             if (ports == null) lease.close()
         }
     }
 
-    private fun buildLeased(profileId: Long, landingProxyId: Long, frontProxyId: Long, ports: PortLease, groupName: String): GeneratedConfig {
+    private fun buildLeased(
+        profileId: Long, landingProxyId: Long, frontProxyId: Long, ports: PortLease, groupName: String, groupId: Long,
+    ): GeneratedConfig {
         val reads = RecordingProfiles(profiles)
         val profile = reads.get(profileId) ?: return GeneratedConfig.failure("Profile $profileId does not exist")
         if (profile.invalid) return GeneratedConfig.failure("Profile $profileId has a type this build cannot use: ${profile.type}")
@@ -96,8 +102,8 @@ class ConfigGenerator @JvmOverloads constructor(
             selectorHop != null -> AutoSelectorPlanner(routing.selectors, clock).plan(selectorHop.first, selectorHop.second)
             else -> null
         }
-        val landing = if (profile is AutoSelector) -1L else landingProxyId
-        val front = if (profile is AutoSelector) -1L else frontProxyId
+        val landing = landingProxyId
+        val front = frontProxyId
 
         calculatePrerequisites(state, chains, reads, profile, route, landing, front, plan)
         if (state.failed) return GeneratedConfig.failure(state.error)
@@ -107,7 +113,7 @@ class ConfigGenerator @JvmOverloads constructor(
         buildCertificateSection(state)
         buildInboundSection(state)
         val origin = HopOrigin(profile, listOf(ChainGroup(groupName, landing, front)))
-        buildOutboundsSection(state, chains, reads, profile, profileId, landing, front, plan, selectorHop, origin)
+        buildOutboundsSection(state, chains, reads, profile, profileId, groupId, landing, front, plan, selectorHop, origin)
         if (state.failed) return GeneratedConfig.failure(state.error)
         buildDnsSection(state, useDnsObj = true)
         buildRouteSection(state, route)
@@ -298,8 +304,8 @@ class ConfigGenerator @JvmOverloads constructor(
     }
 
     /**
-     * The landing / front proxies the main path dials: the given pair (none for a started auto-selector) and, with an
-     * auto-selector started or as a chain hop, those of the groups its built members came from, each once.
+     * The landing / front proxies the main path dials: the given pair and, with an auto-selector started or as a chain
+     * hop, those of the groups its built members came from, each once.
      */
     private fun groupProxyIds(landingProxyId: Long, frontProxyId: Long, plan: AutoSelectorPlan?): Collection<Long> {
         val ids = linkedSetOf(frontProxyId, landingProxyId)
@@ -319,10 +325,11 @@ class ConfigGenerator @JvmOverloads constructor(
      */
     private fun collectRuleSets(state: BuildState, route: RouteProfile) {
         val sets = state.prerequisites.ruleSets
+        val stored = storedRules()
         for ((index, rule) in route.rules.withIndex()) {
             if (rule.type == RuleType.ENDPOINT_PREFERRED_BY.id) continue
             for (raw in rule.rule_set) {
-                val entry = raw.trim()
+                val entry = QtStrings.trimmed(raw)
                 if (entry.isEmpty()) continue
                 val tag = RuleSets.tagFor(entry)
                 if (sets.containsKey(tag)) continue
@@ -332,7 +339,7 @@ class ConfigGenerator @JvmOverloads constructor(
                 }
                 val listed = if (entry == RuleSets.ADBLOCK_TAG) RuleSets.ADBLOCK_URL else routing.catalog.urlOf(entry)
                 if (listed == null) {
-                    val ruleName = rule.name.ifBlank { "#${index + 1}" }
+                    val ruleName = ruleLabel(rule, stored.getOrNull(index)?.index ?: index)
                     state.error = "Unknown rule-set \"$entry\" in rule \"$ruleName\" of routing profile \"${route.name}\""
                     return
                 }
@@ -340,6 +347,13 @@ class ConfigGenerator @JvmOverloads constructor(
             }
         }
     }
+
+    /** The stored rules behind the build copy's, index for index: the copy only leaves out the disabled ones. */
+    private fun storedRules(): List<IndexedValue<RouteRule>> = routing.profile?.rules?.withIndex()?.filter { !it.value.disabled }.orEmpty()
+
+    /** RuleLabel (RouteProfile.cpp): a rule's name in messages, else "#" and its 1-based place in the stored profile. */
+    private fun ruleLabel(rule: RouteRule, storedIndex: Int): String =
+        if (QtStrings.trimmed(rule.name).isEmpty()) "#${storedIndex + 1}" else rule.name
 
     private fun parseDomainSelectors(items: List<String>, sink: DomainSelectors) = parseSelectorList(items) { prefix, value ->
         when (prefix) {
@@ -469,7 +483,7 @@ class ConfigGenerator @JvmOverloads constructor(
             for ((tag, id) in build.tagToProfileId) {
                 probes[id]?.let { tagToProbe[tag] = it }
                 val exitType = exitTypes[id]
-                if (exitType == "openvpn" || exitType == "openconnect") vpnEndpointTags.add(tag)
+                if (exitType != null && OutboundFactory.isVpnEndpoint(exitType)) vpnEndpointTags.add(tag)
             }
             return ChainStepBuild("", build, tagToProbe, invalidHops, vpnEndpointTags, hasLanding)
         } finally {
@@ -483,7 +497,7 @@ class ConfigGenerator @JvmOverloads constructor(
         val ctx = buildContext.copy(buildingTestConfig = true)
         val state = BuildState(forTest = true, ports)
         val chains = ChainBuilder(profiles, ctx, state)
-        // The DNS section comes before the chains here, so their ECH query names are collected up front (:2714-2719).
+        // The DNS section comes before the chains here, so their dns-ech servers are collected up front (generate_test.cpp).
         for (candidate in candidates) {
             for (hopId in chains.unwrapChain(candidate.id)) profiles.get(hopId)?.let { state.collectEchQueryName(it) }
         }
@@ -613,6 +627,8 @@ class ConfigGenerator @JvmOverloads constructor(
             tagToProfileId[tag] = id
             suffix++
         }
+        // The group front and landing hops the up-front collection did not see.
+        addEchResolverServers(state)
 
         buildXrayConfig(state)
         if (state.failed) return GeneratedConfig.failure(state.error)
@@ -684,13 +700,16 @@ class ConfigGenerator @JvmOverloads constructor(
     /** buildNTPSection (:761-771). */
     private fun buildNtpSection(state: BuildState) {
         if (!settings.ntpEnabled) return
-        state.coreConfig["ntp"] = jsonObjectOf(
+        val ntp = jsonObjectOf(
             "enabled" to true,
             "server" to settings.ntpServer,
             "server_port" to settings.ntpServerPort,
-            "interval" to settings.ntpInterval,
             "detour" to if (settings.ntpOutbound == Tags.PROXY && !state.forTest) Tags.PROXY else Tags.DIRECT,
         )
+        // The core refuses an empty or malformed interval; without one it uses 30m.
+        val interval = validDuration(settings.ntpInterval)
+        if (interval.isNotEmpty()) ntp["interval"] = interval
+        state.coreConfig["ntp"] = ntp
     }
 
     /** buildCertificateSection (:773-776). */
@@ -772,7 +791,8 @@ class ConfigGenerator @JvmOverloads constructor(
                 add("255.255.255.255/32")
                 addAll(pre.bypassedPrivateRanges)
             }
-            if (settings.enableTunRouting) {
+            // The kill switch lets nothing out around the tun and the core, so direct IPs reach the direct outbound (#2100).
+            if (settings.enableTunRouting && !settings.killSwitch) {
                 // The route rule drops a bare IPv6's zone (Prefixable), so the exclusion must too; anything unparsable fails that rule anyway.
                 for (item in pre.directIpCidrs) {
                     var text = item.trim()
@@ -793,23 +813,28 @@ class ConfigGenerator @JvmOverloads constructor(
      * outbound, then bridges and `direct`. [origin] names a deleted hop of the main and route chains.
      */
     private fun buildOutboundsSection(
-        state: BuildState, chains: ChainBuilder, reads: ProfileProvider, profile: Outbound, profileId: Long,
+        state: BuildState, chains: ChainBuilder, reads: ProfileProvider, profile: Outbound, profileId: Long, groupId: Long,
         landingProxyId: Long, frontProxyId: Long, plan: AutoSelectorPlan?, selectorHop: Pair<Long, AutoSelector>?,
         origin: HopOrigin,
     ) {
         val warpWrap = ExitHop.wraps(settings)
-        if (profile is AutoSelector && plan != null) {
+        // Members of the selector's own group carry its front themselves, so only a landing or other groups need a wrap.
+        val groupWrapsSelector = profile is AutoSelector &&
+            (landingProxyId > 0 || (frontProxyId > 0 && !profile.drawsOnlyFrom(groupId)))
+        val aroundSelector = if (profile is AutoSelector && groupWrapsSelector) profileId to profile else selectorHop
+        if (profile is AutoSelector && plan != null && !groupWrapsSelector) {
             // With an exit in front every member sits behind the single `proxy`-tagged exit outbound, so the group takes warp-bypass.
             val request = SelectorGroupRequest(if (warpWrap) Tags.WARP_BYPASS else Tags.PROXY, landsOnProxy = warpWrap)
             buildAutoSelectorGroup(state, chains, reads, profile, profileId, plan, request)
             if (state.failed) return
             if (warpWrap) {
-                buildExitInFrontOfSelector(state)
+                buildExitInFrontOfSelector(chains, request.headsResolveViaDns)
                 if (state.failed) return
             }
-        } else if (selectorHop != null && plan != null) {
+        } else if (aroundSelector != null && plan != null) {
             buildChainAroundSelector(
-                state, chains, reads, profile, selectorHop.first, selectorHop.second, plan, landingProxyId, frontProxyId, warpWrap, origin,
+                state, chains, reads, profile, aroundSelector.first, aroundSelector.second, plan, groupId, landingProxyId, frontProxyId,
+                warpWrap, origin,
             )
             if (state.failed) return
         } else {
@@ -819,7 +844,7 @@ class ConfigGenerator @JvmOverloads constructor(
             if (profile.type == "chain") hopIds.addAll(TypeAccess.chainHops(profile).asReversed()) else hopIds.add(profileId)
             if (frontProxyId > 0) hopIds.add(frontProxyId)
             if (hopIds.isEmpty()) {
-                state.error = "The chain has no hops"
+                state.error = vtr(R.string.chain_step_no_hops)
                 return
             }
             if (warpWrap) hopIds.add(0, WarpHop.PROFILE_ID)
@@ -875,6 +900,8 @@ class ConfigGenerator @JvmOverloads constructor(
         val upstreamResolvesViaDns: Boolean = false,
         /** Bytes land on WARP or the exit hops rather than on a member. */
         val landsOnProxy: Boolean = false,
+        /** The group whose landing (and, with an upstream, front) already wraps the whole selector. */
+        val outerGid: Long = -1,
     ) {
         /** Set when a member's outermost hop looks hostnames up via DNS rules. */
         var headsResolveViaDns = false
@@ -884,14 +911,16 @@ class ConfigGenerator @JvmOverloads constructor(
      * buildChainAroundSelector (generate.cpp): a chain with an auto-selector hop. The hops above the selector and the
      * group's front proxy are built once as `upstream-<n>`, which every member's chain detours into; the hops below it,
      * the group's landing proxy and WARP are the main chain, whose last hop detours into the group. The group is
-     * `auto-selector`, or `proxy` / `warp-bypass` when nothing but WARP is below it.
+     * `auto-selector`, or `proxy` / `warp-bypass` when nothing but WARP is below it. A selector started on its own is a
+     * chain of one, wrapped only by its group [groupId]'s front and landing.
      */
     private fun buildChainAroundSelector(
         state: BuildState, chains: ChainBuilder, reads: ProfileProvider, chain: Outbound, selectorId: Long,
-        selector: AutoSelector, plan: AutoSelectorPlan, landingProxyId: Long, frontProxyId: Long, warpWrap: Boolean,
+        selector: AutoSelector, plan: AutoSelectorPlan, groupId: Long, landingProxyId: Long, frontProxyId: Long, warpWrap: Boolean,
         origin: HopOrigin,
     ) {
-        val list = TypeAccess.chainHops(chain)
+        val standalone = chain === selector
+        val list = if (standalone) listOf(selectorId) else TypeAccess.chainHops(chain)
         val at = list.indexOf(selectorId)
         val exitIds = ArrayList<Long>()
         if (warpWrap) exitIds.add(WarpHop.PROFILE_ID)
@@ -899,7 +928,8 @@ class ConfigGenerator @JvmOverloads constructor(
         for (i in list.size - 1 downTo at + 1) exitIds.add(list[i])
         val upstreamIds = ArrayList<Long>()
         for (i in at - 1 downTo 0) upstreamIds.add(list[i])
-        if (frontProxyId > 0) upstreamIds.add(frontProxyId)
+        // Members of this group alone keep the front in their own wrap, which is how their tests reach them.
+        if (frontProxyId > 0 && (upstreamIds.isNotEmpty() || !selector.drawsOnlyFrom(groupId))) upstreamIds.add(frontProxyId)
 
         for (id in exitIds + upstreamIds) {
             if (id == WarpHop.PROFILE_ID) continue
@@ -913,7 +943,7 @@ class ConfigGenerator @JvmOverloads constructor(
                 return
             }
             if (hop.isExtraCore() || TypeAccess.isCustomFullConfig(hop) || hop.isXrayFullConfig()) {
-                state.error = vtr(R.string.validation_chain_selector_custom)
+                state.error = vtr(if (standalone) R.string.validation_selector_group_custom else R.string.validation_chain_selector_custom)
                 return
             }
         }
@@ -932,7 +962,7 @@ class ConfigGenerator @JvmOverloads constructor(
             onlyWarp -> Tags.WARP_BYPASS
             else -> Tags.CHAIN_SELECTOR
         }
-        val request = SelectorGroupRequest(groupTag, upstreamTag, upstreamResolvesViaDns, landsOnProxy = exitIds.isNotEmpty())
+        val request = SelectorGroupRequest(groupTag, upstreamTag, upstreamResolvesViaDns, landsOnProxy = exitIds.isNotEmpty(), outerGid = groupId)
         buildAutoSelectorGroup(state, chains, reads, selector, selectorId, plan, request)
         if (state.failed || exitIds.isEmpty()) return
         chains.buildOutboundChain(
@@ -945,7 +975,8 @@ class ConfigGenerator @JvmOverloads constructor(
 
     /**
      * buildAutoSelectorGroup (:1622-1776): per member of the plan's build a chain `[landing?, member, front?]` with
-     * the landing / front proxy of the member's own group ([AutoSelectorPlan.groupOf]) under `pool-<i>` (ingress
+     * the landing / front proxy of the member's own group ([AutoSelectorPlan.groupOf]), minus what the hops around the
+     * whole selector already hold for [SelectorGroupRequest.outerGid], under `pool-<i>` (ingress
      * `pool-<i>-0`) with the bridge ports reserved in one batch, custom Xray full configs each in
      * its own instance, then the core `auto-selector` outbound [SelectorGroupRequest.groupTag] over the
      * members with the warm health of fresh results and the pin. Through an upstream every member chain detours into
@@ -974,10 +1005,12 @@ class ConfigGenerator @JvmOverloads constructor(
             val member = plan.member(id) ?: continue
             val memberGroup = plan.groupOf(id) ?: continue
             if (reads.get(id) == null) continue
+            // Wrapping it again would put the same hop in the path twice.
+            val outerGroup = memberGroup.id == request.outerGid
             val hopIds = ArrayList<Long>()
-            if (memberGroup.landingProxyId > 0) hopIds.add(memberGroup.landingProxyId)
+            if (memberGroup.landingProxyId > 0 && !outerGroup) hopIds.add(memberGroup.landingProxyId)
             hopIds.add(id)
-            if (memberGroup.frontProxyId > 0) hopIds.add(memberGroup.frontProxyId)
+            if (memberGroup.frontProxyId > 0 && !(outerGroup && viaUpstream)) hopIds.add(memberGroup.frontProxyId)
             if (viaUpstream && !chains.fitsBeforeUpstream(hopIds)) {
                 unfitForUpstream++
                 continue
@@ -1108,26 +1141,25 @@ class ConfigGenerator @JvmOverloads constructor(
         return rejected
     }
 
-    /** buildExitInFrontOfSelector (generate_outbounds.cpp): the group holds warp-bypass, so the exit is `proxy` dialing through it. */
-    private fun buildExitInFrontOfSelector(state: BuildState) {
-        val exit = ExitHop.outbound(settings) ?: return
-        val result = exit.buildChecked(buildContext)
-        if (!result.ok) {
-            state.error += result.error
-            return
-        }
-        val obj = result.json
-        obj["tag"] = Tags.PROXY
-        obj["detour"] = Tags.WARP_BYPASS
-        if (exit.isEndpoint()) state.endpoints.add(obj) else state.outbounds.add(obj)
+    /**
+     * buildExitInFrontOfSelector (generate_outbounds.cpp): the group holds warp-bypass, so the exit is `proxy` dialing
+     * through it, built as a one-hop chain so it gets a hop's domain_resolver.
+     */
+    private fun buildExitInFrontOfSelector(chains: ChainBuilder, headsResolveViaDns: Boolean) {
+        chains.buildOutboundChain(
+            ChainRequest(
+                listOf(WarpHop.PROFILE_ID), Tags.MAIN_CHAIN_PREFIX, includeProxy = true,
+                tailDetour = Tags.WARP_BYPASS, tailResolvesViaDns = headsResolveViaDns,
+            ),
+        )
     }
 
     /**
-     * buildDNSSection (:873-1114) without the Tailscale, tunnel DNS, extra-core and DNS-server hijack rules. The DNS
+     * buildDNSSection (:873-1114) without the Tailscale, extra-core and DNS-server hijack rules. The DNS
      * values in [settings] are RouteDns::Current's; a routing profile with its own DNS also overrides the DNS object.
      */
     private fun buildDnsSection(state: BuildState, useDnsObj: Boolean) {
-        if (!buildContext.routeOwnsDns && buildContext.useDnsObject && useDnsObj) {
+        if (useDnsObj && customDnsObject(buildContext, state)) {
             val dns = JsonInput.parseObject(settings.dnsObject)
             if (settings.deferRuleSets && dns.isArray("rules")) {
                 // As in appendDnsRoutingRules; a whole rule goes, since dropping only its rule_set would widen it.
@@ -1215,16 +1247,37 @@ class ConfigGenerator @JvmOverloads constructor(
             )
         }
 
-        if (!state.forTest && state.echQueryNames.isNotEmpty()) {
-            appendDnsRoute(
-                headRules,
-                jsonObjectOf("domain" to JsonValues.stringArray(state.echQueryNames), "query_type" to JsonArray.of("HTTPS")),
-                Tags.DNS_DIRECT, false, race,
+        if (!state.forTest && state.dnsTunnelDomains.isNotEmpty()) {
+            appendDnsRoute(headRules, jsonObjectOf("domain_suffix" to JsonValues.stringArray(state.dnsTunnelDomains)), Tags.DNS_DIRECT, false, race)
+        }
+
+        // An ad domain's HTTPS record carries ECH keys, which would hide from the route rule's sniffer the name it blocks on.
+        // Ahead of the VPN gates, whose resolvers would hand the keys out. A deferred start leaves rule-sets out of DNS rules.
+        if (!state.forTest && settings.adblockEnable && !settings.deferRuleSets) {
+            headRules.add(
+                jsonObjectOf(
+                    "rule_set" to JsonArray.of(RuleSets.ADBLOCK_TAG),
+                    "query_type" to JsonArray.of("HTTPS"),
+                    "action" to "predefined",
+                    "rcode" to "NOERROR",
+                ),
             )
         }
 
-        if (!state.forTest && state.dnsTunnelDomains.isNotEmpty()) {
-            appendDnsRoute(headRules, jsonObjectOf("domain_suffix" to JsonValues.stringArray(state.dnsTunnelDomains)), Tags.DNS_DIRECT, false, race)
+        // Strict tunnel DNS takes every query that would otherwise go to dns-remote.
+        var remoteDnsTag = Tags.DNS_REMOTE
+        if (!state.forTest) {
+            for ((endpointTag, type) in state.vpnEndpointTags) {
+                val dnsTag = "${Tags.DNS_VPN_PREFIX}-$endpointTag"
+                val server = jsonObjectOf("tag" to dnsTag, "type" to type, "endpoint" to endpointTag)
+                if (endpointTag == state.vpnStrictTag) {
+                    server["accept_default_resolvers"] = true
+                    server["accept_search_domain"] = true
+                    remoteDnsTag = dnsTag
+                }
+                servers.add(server)
+                headRules.add(jsonObjectOf("preferred_by" to JsonArray.of(dnsTag), "action" to "route", "server" to dnsTag))
+            }
         }
 
         if (settings.fakeDns) {
@@ -1241,19 +1294,22 @@ class ConfigGenerator @JvmOverloads constructor(
         // Ahead of the site lists, so on its network a rule's DNS server wins the way its route does.
         for ((server, conditions, selectors) in pre.conditionalDns) {
             if (state.forTest && server == Tags.DNS_REMOTE) continue
-            val disableIPv6 = if (server == Tags.DNS_DIRECT) buildContext.directDnsDisableIpv6 else settings.remoteDnsDisableIpv6
-            appendDnsRoutingRules(rules, selectors, server, disableIPv6, race, conditions)
+            val direct = server == Tags.DNS_DIRECT
+            appendDnsRoutingRules(
+                rules, selectors, if (direct) Tags.DNS_DIRECT else remoteDnsTag,
+                if (direct) buildContext.directDnsDisableIpv6 else settings.remoteDnsDisableIpv6, race, conditions,
+            )
         }
         if (pre.needDirectDnsRules) appendDnsRoutingRules(rules, pre.directDns, Tags.DNS_DIRECT, buildContext.directDnsDisableIpv6, race)
 
         // A test box builds no dns-remote server at all, so its fall-through goes out direct.
         val useDirectFinalDns = state.forTest || settings.dnsFinalOut == Tags.DIRECT
         if (!state.forTest && pre.needProxyDnsRules && useDirectFinalDns) {
-            appendDnsRoutingRules(rules, pre.proxyDns, Tags.DNS_REMOTE, settings.remoteDnsDisableIpv6, race)
+            appendDnsRoutingRules(rules, pre.proxyDns, remoteDnsTag, settings.remoteDnsDisableIpv6, race)
         }
         appendDnsRoute(
             rules, JsonObject(),
-            if (useDirectFinalDns) Tags.DNS_DIRECT else Tags.DNS_REMOTE,
+            if (useDirectFinalDns) Tags.DNS_DIRECT else remoteDnsTag,
             if (useDirectFinalDns) buildContext.directDnsDisableIpv6 else settings.remoteDnsDisableIpv6,
             race,
         )
@@ -1262,20 +1318,10 @@ class ConfigGenerator @JvmOverloads constructor(
         dnsLocalObj["tag"] = Tags.DNS_LOCAL
         servers.add(dnsLocalObj)
 
-        // Each resolver's rule is prepended to the head rules in turn (:1150-1165), so the last one leads.
-        val echRules = ArrayList<JsonObject>()
-        var echDnsIdx = 0
-        for ((name, resolver) in state.echResolvers) {
-            val tag = hopTag(Tags.DNS_ECH_PREFIX, echDnsIdx++)
-            val echDnsObj = DnsServers.buildDnsObj(resolver, state.forTest)
-            echDnsObj["tag"] = tag
-            echDnsObj["domain_resolver"] = Tags.DNS_LOCAL
-            servers.add(echDnsObj)
-            echRules.add(0, jsonObjectOf("domain" to JsonArray.of(name), "query_type" to JsonArray.of("HTTPS"), "action" to "route", "server" to tag))
-        }
+        // Named by the hops' domain_resolver only: the core's ECH query skips DNS rules.
+        for ((tag, resolver) in state.echResolvers) servers.add(echResolverServer(tag, resolver, state.forTest))
 
         val allRules = JsonArray()
-        for (rule in echRules) allRules.add(rule)
         for (rule in headRules) allRules.add(rule)
         for (rule in rules) allRules.add(rule)
         val dnsCapacity = if (settings.dnsCacheCapacity > 0) settings.dnsCacheCapacity else 4096
@@ -1318,7 +1364,7 @@ class ConfigGenerator @JvmOverloads constructor(
     }
 
     // The desktop never stores a malformed duration (dialog_manage_routes.cpp:230-237) and the core rejects one.
-    private fun validDuration(text: String): String = text.trim().takeIf { isValidDuration(it) } ?: ""
+    private fun validDuration(text: String): String = QtStrings.trimmed(text).takeIf { isValidDuration(it) } ?: ""
 
     /**
      * appendDnsRoutingRules (:386-399): one rule-set rule and one inline rule that always carries all four keys, both
@@ -1419,9 +1465,9 @@ class ConfigGenerator @JvmOverloads constructor(
         }
         val rules = JsonArray()
         val origins = state.routeRuleOrigins
-        fun append(rule: JsonObject, kind: RouteRuleOriginKind) {
+        fun append(rule: JsonObject, kind: RouteRuleOriginKind, name: String = "") {
             rules.add(rule)
-            origins.add(RouteRuleOrigin(kind))
+            origins.add(RouteRuleOrigin(kind, name = name))
         }
         // Bridge rules come first: what Xray hands back must reach its tailing hop before any other rule sees it.
         for (i in state.xrayToSingBridges.indices) {
@@ -1469,7 +1515,7 @@ class ConfigGenerator @JvmOverloads constructor(
         origins.add(RouteRuleOrigin(RouteRuleOriginKind.PROFILE_RULE, -1, "Telegram DC Proxy"))
 
         // The build copy lacks the disabled rules; an origin names a rule by its place in the stored profile.
-        val storedIndexes = routing.profile?.rules?.withIndex()?.filter { !it.value.disabled }?.map { it.index }.orEmpty()
+        val storedIndexes = storedRules().map { it.index }
         for ((i, rule) in profileRules.withIndex()) {
             rules.add(rule)
             val source = sourceIndexes[i]
@@ -1479,17 +1525,31 @@ class ConfigGenerator @JvmOverloads constructor(
             )
         }
         val defaultOutbound = route.default_outbound_id
+        val finalTag = when (defaultOutbound) {
+            OutboundIds.BLOCK -> Tags.DIRECT
+            OutboundIds.WARP_BYPASS -> if (ExitHop.wraps(settings)) Tags.WARP_BYPASS else Tags.PROXY
+            else -> OutboundIds.toName(defaultOutbound)
+        }
+        // final still names the tunnel, but nothing may reach it unmatched.
+        if (!state.forTest && state.vpnGateTags.contains(finalTag)) {
+            // A hostname destination has no address for preferred_by to match until it is resolved.
+            val gateResolve = jsonObjectOf("action" to "resolve")
+            if (settings.resolveDomainStrategy.isNotEmpty()) gateResolve["strategy"] = settings.resolveDomainStrategy
+            append(gateResolve, RouteRuleOriginKind.TUNNEL_GATE, finalTag)
+            append(
+                jsonObjectOf("preferred_by" to JsonArray.of(finalTag), "action" to "route", "outbound" to finalTag),
+                RouteRuleOriginKind.TUNNEL_GATE,
+                finalTag,
+            )
+            append(jsonObjectOf("action" to "reject"), RouteRuleOriginKind.TUNNEL_GATE, finalTag)
+        }
         // A block default is a direct final that nothing reaches (:2064-2068, :2126-2128).
         if (defaultOutbound == OutboundIds.BLOCK) append(jsonObjectOf("action" to "reject"), RouteRuleOriginKind.BLOCK_FINAL)
 
         val routeObj = JsonObject()
         routeObj["rules"] = rules
         routeObj["rule_set"] = buildRuleSetArray(state)
-        routeObj["final"] = when (defaultOutbound) {
-            OutboundIds.BLOCK -> Tags.DIRECT
-            OutboundIds.WARP_BYPASS -> if (ExitHop.wraps(settings)) Tags.WARP_BYPASS else Tags.PROXY
-            else -> OutboundIds.toName(defaultOutbound)
-        }
+        routeObj["final"] = finalTag
         if (settings.trafficStats) routeObj["find_process"] = true
         routeObj["default_fallback_delay"] = "100ms"
         routeObj["default_domain_resolver"] = directDomainResolver(buildContext)
@@ -1499,8 +1559,8 @@ class ConfigGenerator @JvmOverloads constructor(
 
     /**
      * get_route_rules(false, outboundMap) (RouteProfile.cpp:593-628) with get_rule_json (RouteRule.cpp:82-190): empty
-     * rules ([RouteRule.isEmpty]) are skipped, custom ones too unlike the desktop, since one imported or restored
-     * without conditions would catch all traffic; the adblock reject goes in front of the first `route` rule, else last.
+     * rules ([RouteRule.isEmpty]) are skipped, custom ones with a log line, since one imported or restored without
+     * conditions would catch all traffic; the adblock reject goes in front of the first rule stored as `route`, else last.
      * Endpoint rules are skipped (no auxiliary endpoints on Android), rule-level TLS spoof is dropped (D8), so is a
      * TLS fragment fallback delay the core would refuse (an imported value; the editor checks its own), so is
      * tls_record_fragment next to tls_fragment on route-options, and a rule
@@ -1510,10 +1570,17 @@ class ConfigGenerator @JvmOverloads constructor(
     private fun getRouteRules(state: BuildState, route: RouteProfile, sourceIndexes: MutableList<Int>? = null): JsonArray {
         val out = JsonArray()
         var addedAdblock = false
+        val stored = storedRules()
         for ((index, rule) in route.rules.withIndex()) {
             val type = RuleType.ofId(rule.type)
             if (type == RuleType.ENDPOINT_PREFERRED_BY) continue
-            if (rule.isEmpty()) continue
+            if (rule.isEmpty()) {
+                if (type == RuleType.CUSTOM) {
+                    val label = ruleLabel(rule, stored.getOrNull(index)?.index ?: index)
+                    Logs.w("Skipping rule \"$label\" of routing profile \"${route.name}\": it has no match conditions")
+                }
+                continue
+            }
             val json = rule.toConfigJson(state.prerequisites.outboundMap[rule.outbound_id])
             if (json.isEmpty()) {
                 state.error = "Aborted generating routing section, an error has occurred"
@@ -1533,7 +1600,8 @@ class ConfigGenerator @JvmOverloads constructor(
             }
             // The core refuses a route-options rule left without options ("empty route option action").
             if (stripped && json.string("action") == "route-options" && ROUTE_OPTION_KEYS.none { json.contains(it) }) continue
-            if (!addedAdblock && settings.adblockEnable && json.string("action") == "route") {
+            // By the stored action: the desktop keeps a bypass rule as bypass, so the reject goes after it there.
+            if (!addedAdblock && settings.adblockEnable && json.string("action") == "route" && stored.getOrNull(index)?.value?.action != "bypass") {
                 out.add(adblockRule())
                 sourceIndexes?.add(-1)
                 addedAdblock = true
@@ -1548,7 +1616,9 @@ class ConfigGenerator @JvmOverloads constructor(
         return out
     }
 
-    private fun adblockRule(): JsonObject = jsonObjectOf("action" to "reject", "rule_set" to JsonArray.of(RuleSets.ADBLOCK_TAG))
+    // no_drop: past 50 rejects in 30 s the core would silently drop instead, stalling ad-heavy pages on SYN retries.
+    private fun adblockRule(): JsonObject =
+        jsonObjectOf("action" to "reject", "no_drop" to true, "rule_set" to JsonArray.of(RuleSets.ADBLOCK_TAG))
 
     /**
      * buildRuleSetArray (:1916-1955): the profile's sets, then adblock; always present. No update_interval or
@@ -1568,10 +1638,15 @@ class ConfigGenerator @JvmOverloads constructor(
     private fun remoteRuleSet(tag: String, url: String): JsonObject {
         val format = RuleSets.urlFormat(url).ifEmpty { RuleSets.FORMAT_BINARY }
         val ruleSet = jsonObjectOf("type" to "remote", "tag" to tag, "format" to format, "url" to url)
+        // bundledRuleSet (generate_route.cpp:280-302): the presets' sets ship with the app, so their first start needs
+        // no download; the core reads initial_path only while it has no cached copy (rule_set_remote.go:97-140).
+        val bundled = format == RuleSets.FORMAT_BINARY && tag in settings.bundledRuleSets
+        if (bundled) ruleSet["initial_path"] = "$BUNDLED_RULE_SET_DIR/$tag.srs"
         if (settings.deferRuleSets) {
-            // StartContext reads initial_path only without a cached copy, instead of failing the start on a fetch
-            // (rule_set_remote.go:97-140); the updater then fetches such a set right away (rule_set_updater.go:45-50).
-            ruleSet["initial_path"] = if (format == RuleSets.FORMAT_SOURCE) EMPTY_SOURCE_RULE_SET_PATH else EMPTY_RULE_SET_PATH
+            // the updater fetches a set started from initial_path right away (rule_set_updater.go:45-50)
+            if (!bundled) {
+                ruleSet["initial_path"] = if (format == RuleSets.FORMAT_SOURCE) EMPTY_SOURCE_RULE_SET_PATH else EMPTY_RULE_SET_PATH
+            }
             ruleSet["http_client"] = jsonObjectOf("detour" to Tags.PROXY)
         }
         return ruleSet
@@ -1729,6 +1804,9 @@ class ConfigGenerator @JvmOverloads constructor(
         const val EMPTY_RULE_SET_PATH = "empty-rule-set.srs"
         const val EMPTY_SOURCE_RULE_SET_PATH = "empty-rule-set.json"
 
+        /** The unpacked bundled rule-sets (`<tag>.srs`), relative to the core's working dir. */
+        const val BUNDLED_RULE_SET_DIR = "rule-sets"
+
         private val SELECTOR_PREFIXES = listOf("ruleset:", "domain:", "suffix:", "keyword:", "regex:", "ip:")
 
         /**
@@ -1756,9 +1834,11 @@ private class ChainBuildMark(private val state: BuildState) {
     private val singIngressTags = state.singIngressTags.size
     private val singToXrayBridges = state.singToXrayBridges.size
     private val xrayToSingBridges = state.xrayToSingBridges.size
-    private val echQueryNames = state.echQueryNames.size
     private val dnsTunnelDomains = state.dnsTunnelDomains.size
     private val echResolvers = HashSet(state.echResolvers.keys)
+    private val vpnEndpointTags = HashMap(state.vpnEndpointTags)
+    private val vpnStrictTag = state.vpnStrictTag
+    private val vpnGateTags = state.vpnGateTags.size
     private val xrayConfig = state.xrayConfig
     private val isXrayNeeded = state.isXrayNeeded
 
@@ -1774,9 +1854,12 @@ private class ChainBuildMark(private val state: BuildState) {
         truncate(state.singIngressTags, singIngressTags)
         truncate(state.singToXrayBridges, singToXrayBridges)
         truncate(state.xrayToSingBridges, xrayToSingBridges)
-        truncate(state.echQueryNames, echQueryNames)
         truncate(state.dnsTunnelDomains, dnsTunnelDomains)
         state.echResolvers.keys.retainAll(echResolvers)
+        state.vpnEndpointTags.clear()
+        state.vpnEndpointTags.putAll(vpnEndpointTags)
+        state.vpnStrictTag = vpnStrictTag
+        truncate(state.vpnGateTags, vpnGateTags)
         state.xrayConfig = xrayConfig
         state.isXrayNeeded = isXrayNeeded
         state.error = ""

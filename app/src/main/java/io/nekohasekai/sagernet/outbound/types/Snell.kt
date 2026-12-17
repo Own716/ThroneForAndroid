@@ -34,6 +34,13 @@ object SnellChecks {
         if (bytes <= 255) return ""
         return vtr(R.string.validation_snell_userkey_length, bytes.toString())
     }
+
+    /** SnellModeWarning: a warning, not an error, since the v6 mode has to match the server's. */
+    @JvmStatic
+    fun snellModeWarning(mode: String): String {
+        if (mode != "unsafe-raw") return ""
+        return vtr(R.string.validation_snell_unsafe_raw)
+    }
 }
 
 /** snell (include/configs/outbounds/snell.h, src/configs/outbounds/snell.cpp). */
@@ -60,18 +67,18 @@ class Snell : Outbound("snell") {
         psk = url.userName
         if (psk.isEmpty() && q.has("psk")) psk = q.valueFully("psk")
 
-        if (q.has("version")) version = QtStrings.toInt(q.value("version"))
+        if (q.has("version")) version = QtStrings.toInt(q.valueFully("version"))
         if (!supportedVersion(version)) return false
 
         if (q.has("userkey")) userkey = q.valueFully("userkey")
         if (q.has("reuse")) {
-            val raw = q.value("reuse")
+            val raw = q.valueFully("reuse")
             reuse = raw.isEmpty() || (raw != "0" && !raw.equals("false", ignoreCase = true))
         }
-        if (q.has("network")) network = importNetwork(q.value("network"))
-        if (q.has("obfs")) obfs_mode = importObfsMode(q.value("obfs"))
-        if (q.has("obfs-host")) obfs_host = q.valueFully("obfs-host").trim()
-        if (q.has("mode")) mode = q.value("mode").trim()
+        if (q.has("network")) network = importNetwork(q.valueFully("network"))
+        if (q.has("obfs")) obfs_mode = importObfsMode(q.valueFully("obfs"))
+        if (q.has("obfs-host")) obfs_host = QtStrings.trimmed(q.valueFully("obfs-host"))
+        if (q.has("mode")) mode = QtStrings.trimmed(q.valueFully("mode"))
         return true
     }
 
@@ -88,6 +95,13 @@ class Snell : Outbound("snell") {
         obfs_mode = importObfsMode(obfsOpts.string("mode"))
         if (!supportedObfsMode(obfs_mode)) return false
         obfs_host = obfsOpts.string("host")
+        // mihomo refuses a mode on other versions rather than ignoring it.
+        mode = QtStrings.trimmed(proxy.string("mode"))
+        if (mode.isNotEmpty() && version != 6) {
+            ParseDiag.error("mode", vtr(R.string.validation_snell_clash_mode), mode)
+            return false
+        }
+        reuse = proxy.bool("reuse")
         if (!proxy.bool("udp")) network = "tcp"
         return true
     }
@@ -160,8 +174,9 @@ class Snell : Outbound("snell") {
     }
 
     // The core unmarshals strictly: a key that belongs to the other version fails the whole outbound.
+    // v5 servers take the v4 client.
     private fun writeFields(obj: JsonObject) {
-        obj["version"] = version
+        obj["version"] = if (version == 5) 4 else version
         if (psk.isNotEmpty()) obj["psk"] = psk
         if (userkey.isNotEmpty()) obj["userkey"] = userkey
         if (reuse) obj["reuse"] = true
@@ -177,8 +192,11 @@ class Snell : Outbound("snell") {
     /** snell.cpp:145-148. */
     override fun displayType(): String = "Snell"
 
-    /** snell.cpp:150-153. */
-    override fun security(): SecurityInfo = SecurityInfo("Encrypted", "", SecurityLevel.Secure)
+    /** snell::GetSecurity. */
+    override fun security(): SecurityInfo {
+        if (version == 6 && mode == "unsafe-raw") return SecurityInfo("Raw", "", SecurityLevel.None)
+        return SecurityInfo("Encrypted", "", SecurityLevel.Secure)
+    }
 
     /** snell::Validate: only the chosen version's options are built, so the other version's are warnings. */
     override fun validate(issues: MutableList<Issue>, ctx: BuildContext) {
@@ -206,10 +224,10 @@ class Snell : Outbound("snell") {
     }
 
     companion object {
-        /** supportedVersion (snell.cpp): the core registers a v4 and a v6 client only; no outbound exists for v1-v3 / v5. */
+        /** supportedVersion (snell.cpp): the core registers a v4 and a v6 client only; v1-v3 have no outbound. */
         @JvmStatic
         fun supportedVersion(version: Int): Boolean {
-            if (version == 4 || version == 6) return true
+            if (version in 4..6) return true
             ParseDiag.error("version", vtr(R.string.validation_snell_version), version.toString())
             return false
         }
@@ -232,11 +250,11 @@ class Snell : Outbound("snell") {
             if (items.all { it == "tcp" || it == "udp" }) {
                 return if ("tcp" in items && "udp" in items) "" else items.firstOrNull() ?: ""
             }
-            ParseDiag.warn("network", vtr(R.string.validation_snell_network_unknown), raw.trim())
+            ParseDiag.warn("network", vtr(R.string.validation_snell_network_unknown), QtStrings.trimmed(raw))
             return ""
         }
 
         /** snellImportObfsMode: the core reads obfuscation modes case-insensitively; the editor lists them in lower case. */
-        private fun importObfsMode(raw: String): String = raw.trim().lowercase()
+        private fun importObfsMode(raw: String): String = QtStrings.trimmed(raw).lowercase()
     }
 }

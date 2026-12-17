@@ -1,27 +1,34 @@
 package io.nekohasekai.sagernet.outbound.types
 
-import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.import.ClashProxy
 import io.nekohasekai.sagernet.outbound.BuildResult
 import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.common.Multiplex
+import io.nekohasekai.sagernet.outbound.common.OUTBOUND_NETWORKS
 import io.nekohasekai.sagernet.outbound.common.Tls
 import io.nekohasekai.sagernet.outbound.common.Transport
+import io.nekohasekai.sagernet.outbound.common.importOutboundNetwork
 import io.nekohasekai.sagernet.outbound.common.tlsForTransport
+import io.nekohasekai.sagernet.outbound.common.transportForTls
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.link.LinkBuilder
 import io.nekohasekai.sagernet.outbound.link.LinkParser
+import io.nekohasekai.sagernet.outbound.link.XrayOnlyLinkLayer
+import io.nekohasekai.sagernet.outbound.link.reportXrayOnlyLinkKeys
 import io.nekohasekai.sagernet.validation.Issue
 import io.nekohasekai.sagernet.validation.ParseDiag
 import io.nekohasekai.sagernet.validation.Severity
 import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.addIssue
-import io.nekohasekai.sagernet.validation.vtr
 
 /** Trojan (include/configs/outbounds/trojan.h, src/configs/outbounds/trojan.cpp). */
 class Trojan : Outbound("trojan") {
     @JvmField var password: String = ""
+
+    /** tcp or udp restricts the outbound to that network; empty carries both. */
+    @JvmField var network: String = ""
     @JvmField var tls: Tls = Tls()
     @JvmField var multiplex: Multiplex = Multiplex()
     @JvmField var transport: Transport = Transport()
@@ -33,28 +40,42 @@ class Trojan : Outbound("trojan") {
     override fun getMux(): Multiplex = multiplex
     override fun getTransport(): Transport = transport
 
-    /** Trojan::ParseFromLink (trojan.cpp): port 443 by default, TLS is not forced on, always true for a parsable URL. */
+    /** Trojan::ParseFromLink (trojan.cpp): port 443 and TLS by default, always true for a parsable URL. */
     override fun parseFromLink(link: String): Boolean {
         val url = LinkParser.parse(link)
         if (!url.isValid) return false
+        val q = url.query
         super.parseFromLink(url)
-        password = url.userName
+        // subconverter writes the password unescaped, so the parser splits it at its first ':'
+        password = if (url.password.isEmpty()) url.userName else url.userName + ":" + url.password
         if (serverPort == 0) serverPort = 443
+        if (refuseRealityPqv(q, "Trojan")) return false
         tls.parseFromLink(url)
-        if (!tls.enabled && url.query.value("security").trim().isEmpty()) {
-            ParseDiag.warn("security", vtr(R.string.validation_trojan_no_tls))
-        }
+        // subconverter and trojan-gfw links leave security out; the core then takes the server address as the SNI
+        if (!tls.enabled && QtStrings.trimmed(q.valueFully("security")).isEmpty()) tls.enabled = true
         transport.parseFromLink(url)
+        // subconverter's only WebSocket marker; mihomo sends the SNI as the Host, the core the server address
+        val ws = q.valueFully("ws")
+        if (!q.has("type") && (ws == "1" || ws == "true")) {
+            transport.type = "ws"
+            if (q.has("wspath")) transport.path = q.valueFully("wspath")
+            if (!q.has("host")) transport.host = tls.server_name
+            transport.takeWsEarlyData()
+        }
         multiplex.parseFromLink(url)
+        // Xray reads vcn only under TLS.
+        reportXrayOnlyLinkKeys(q, XrayOnlyLinkLayer.Tcp, if (tls.enabled && !tls.reality.enabled) emptyList() else listOf("vcn"))
         return true
     }
 
     /** Trojan::ParseFromClash (trojan.cpp). */
     override fun parseFromClash(node: JsonObject): Boolean {
         val proxy = ClashProxy(node)
-        if (proxy.type != "trojan") return false
+        if (proxy.type != "trojan" || proxy.reportTlsWrapper("Trojan")) return false
         baseParseFromClash(proxy)
         password = proxy.string("password")
+        // Only an explicit udp: false turns UDP off; see ClashProxy.hasUdp.
+        if (proxy.hasUdp && !proxy.bool("udp")) network = "tcp"
         tls.parseFromClash(proxy)
         tls.enabled = true
         transport.parseFromClash(proxy)
@@ -67,6 +88,7 @@ class Trojan : Outbound("trojan") {
         if (obj.isEmpty() || obj.string("type") != "trojan") return false
         super.parseFromJson(obj)
         if (obj.contains("password")) password = obj.string("password")
+        if (obj.contains("network")) network = if (ParseDiag.active()) importOutboundNetwork(obj["network"]) else obj.string("network")
         if (obj.contains("tls")) tls.parseFromJson(obj.obj("tls"))
         if (obj.contains("transport")) transport.parseFromJson(obj.obj("transport"))
         if (obj.contains("multiplex")) multiplex.parseFromJson(obj.obj("multiplex"))
@@ -81,7 +103,8 @@ class Trojan : Outbound("trojan") {
         if (name.isNotEmpty()) url.fragment = name
         // a password missing from the link or JSON is a null QString on the desktop, which adds no user-info
         if (password.isNotEmpty()) url.setUserName(password)
-        if (tls.enabled) url.addQueryItems(tls.exportToLink())
+        // a link without security comes back with TLS on
+        if (tls.enabled) url.addQueryItems(tls.exportToLink()) else url.addQueryItem("security", "none")
         if (transport.type.isNotEmpty()) url.addQueryItems(transport.exportToLink(tls.enabled))
         url.addQueryItems(multiplex.exportToLink())
         url.addQueryItems(baseLinkQuery())
@@ -94,6 +117,7 @@ class Trojan : Outbound("trojan") {
         obj["type"] = "trojan"
         obj.merge(baseExportToJson())
         if (password.isNotEmpty()) obj["password"] = password
+        if (network.isNotEmpty()) obj["network"] = network
         val tlsObj = tls.exportToJson()
         if (tlsObj.isNotEmpty()) obj["tls"] = tlsObj
         val transportObj = transport.exportToJson()
@@ -109,10 +133,11 @@ class Trojan : Outbound("trojan") {
         obj["type"] = "trojan"
         obj.merge(baseBuild(ctx))
         if (password.isNotEmpty()) obj["password"] = password
+        if (network.isNotEmpty()) obj["network"] = network
         val tlsObj = tls.build(ctx)
         if (tlsObj.isNotEmpty()) obj["tls"] = tlsForTransport(tlsObj, transport.type)
         val transportObj = transport.build(ctx)
-        if (transportObj.isNotEmpty()) obj["transport"] = transportObj
+        if (transportObj.isNotEmpty()) obj["transport"] = transportForTls(transportObj, tlsObj)
         val muxObj = multiplex.build(ctx)
         if (muxObj.isNotEmpty()) obj["multiplex"] = muxObj
         return BuildResult(obj)
@@ -125,5 +150,6 @@ class Trojan : Outbound("trojan") {
     override fun validate(issues: MutableList<Issue>, ctx: BuildContext) {
         super.validate(issues, ctx)
         issues.addIssue(Severity.Error, "password", Validation.required(password))
+        issues.addIssue(Severity.Error, "network", Validation.oneOf(network, OUTBOUND_NETWORKS), network)
     }
 }

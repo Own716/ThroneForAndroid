@@ -1,7 +1,6 @@
 package io.nekohasekai.sagernet.database
 
 import android.os.Parcelable
-import androidx.annotation.ColorInt
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -66,7 +65,7 @@ data class ProxyEntity(
     @ColumnInfo(name = "test_error") var testError: String? = null,
     /** The desktop's `service_checks`: the results of the per-service reachability checks. */
     @ColumnInfo(name = "service_checks", defaultValue = "") var serviceChecks: String = "",
-    /** The desktop's `endpoint_json`: where the server address comes from (EndpointSource), `{}` = follow the group. */
+    /** The desktop's `endpoint_json`: where the server address comes from (EndpointSource), `{}` = its own. */
     @ColumnInfo(name = "endpoint_json", defaultValue = "{}") var endpointJson: String = "{}",
 ) : Parcelable {
 
@@ -132,8 +131,8 @@ data class ProxyEntity(
 
     fun isXray(): Boolean = outbound.isXray()
 
-    /** isVpnProfile (TestRunner.cpp:41-43): an OpenVPN or OpenConnect endpoint, whose tunnel can be up while a probe fails. */
-    fun isVpnProfile(): Boolean = type == "openvpn" || type == "openconnect"
+    /** isVpnProfile (TestRunner.cpp): an OpenVPN, OpenConnect or IKEv2 endpoint, whose tunnel can be up while a probe fails. */
+    fun isVpnProfile(): Boolean = OutboundFactory.isVpnEndpoint(type)
 
     /** The desktop's duplicate key (Profile.cpp:87-90): the JSON link without the tag. */
     fun dedupKey(): String = exportJsonLink(strip = true)
@@ -239,19 +238,6 @@ data class ProxyEntity(
         return true
     }
 
-    /** Profile::DisplayLatencyColor; 0 = no colour (untested). */
-    @ColorInt
-    fun latencyColor(): Int = when {
-        latency == LATENCY_CONNECT_ONLY -> COLOR_CONNECT_ONLY
-        // No result, so the theme's own text colour, as for untested.
-        latency == LATENCY_INCONCLUSIVE -> 0
-        latency < 0 -> COLOR_FAILED
-        latency == 0 -> 0
-        latency <= 100 -> COLOR_FAST
-        latency <= 300 -> COLOR_MEDIUM
-        else -> COLOR_SLOW
-    }
-
     companion object {
         const val TABLE = "profiles"
 
@@ -263,12 +249,6 @@ data class ProxyEntity(
 
         /** The rate text of a failed speed test. */
         const val SPEED_NA = "N/A"
-
-        @ColorInt private const val COLOR_CONNECT_ONLY = 0xFF00ACC1.toInt()
-        @ColorInt private const val COLOR_FAILED = 0xFF9E9E9E.toInt()
-        @ColorInt private const val COLOR_FAST = 0xFF43A047.toInt()
-        @ColorInt private const val COLOR_MEDIUM = 0xFFF9A825.toInt()
-        @ColorInt private const val COLOR_SLOW = 0xFFE53935.toInt()
 
         /** Profile::IsWorking for a latency code: a measured latency or a connect-only tunnel. */
         @JvmStatic

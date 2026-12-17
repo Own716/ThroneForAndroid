@@ -556,8 +556,9 @@
         <item>MULTIPLEXING_MIDDLE</item>
         <item>MULTIPLEXING_HIGH</item>
     </string-array>
-    <string-array name="snell_supported_versions" translatable="false">
+    <string-array name="snell_versions" translatable="false">
         <item>4</item>
+        <item>5</item>
         <item>6</item>
     </string-array>
     <string-array name="masque_http_version_entry">
@@ -567,6 +568,38 @@
     </string-array>
     <string-array name="masque_http_version_value" translatable="false">
         <item>0</item>
+        <item>2</item>
+        <item>3</item>
+    </string-array>
+    <string-array name="masque_client_version_entry" translatable="false">
+        <item>@string/sub_version_auto</item>
+        <item>HTTP/3</item>
+        <item>HTTP/2</item>
+        <item>HTTP/1.1</item>
+    </string-array>
+    <string-array name="masque_client_version_value" translatable="false">
+        <item>0</item>
+        <item>3</item>
+        <item>2</item>
+        <item>1</item>
+    </string-array>
+    <string-array name="masque_client_connect_mode_entry" translatable="false">
+        <item>@string/masque_client_connect_extended</item>
+        <item>@string/masque_client_connect_plain</item>
+    </string-array>
+    <string-array name="masque_client_connect_mode_value" translatable="false">
+        <item></item>
+        <item>plain</item>
+    </string-array>
+    <string-array name="http_version_entry" translatable="false">
+        <item>@string/sub_version_auto</item>
+        <item>HTTP/1.1</item>
+        <item>HTTP/2</item>
+        <item>HTTP/3</item>
+    </string-array>
+    <string-array name="http_version_value" translatable="false">
+        <item>0</item>
+        <item>1</item>
         <item>2</item>
         <item>3</item>
     </string-array>
@@ -597,6 +630,48 @@
         <item>pulse</item>
         <item>f5</item>
         <item>fortinet</item>
+    </string-array>
+    <string-array name="ikev2_transport_entry" translatable="false">
+        <item>UDP</item>
+        <item>@string/ikev2_transport_udp_encapsulation</item>
+        <item>TCP</item>
+    </string-array>
+    <string-array name="ikev2_transport_value" translatable="false">
+        <item>udp</item>
+        <item>udp_encapsulation</item>
+        <item>tcp</item>
+    </string-array>
+    <string-array name="ikev2_auth_entry" translatable="false">
+        <item>@string/ikev2_auth_psk</item>
+        <item>@string/ikev2_auth_eap_mschapv2</item>
+        <item>@string/ikev2_auth_certificate</item>
+        <item>EAP-TLS</item>
+    </string-array>
+    <string-array name="ikev2_auth_value" translatable="false">
+        <item>psk</item>
+        <item>eap_mschapv2</item>
+        <item>certificate</item>
+        <item>eap_tls</item>
+    </string-array>
+    <string-array name="ikev2_post_quantum_entry" translatable="false">
+        <item>@string/off</item>
+        <item>@string/ikev2_post_quantum_preferred</item>
+        <item>@string/ikev2_post_quantum_required</item>
+    </string-array>
+    <string-array name="ikev2_post_quantum_value" translatable="false">
+        <item></item>
+        <item>preferred</item>
+        <item>required</item>
+    </string-array>
+    <string-array name="vpn_tunnel_dns_entry" translatable="false">
+        <item>@string/vpn_tunnel_dns_none</item>
+        <item>@string/vpn_tunnel_dns_prefer</item>
+        <item>@string/vpn_tunnel_dns_strict</item>
+    </string-array>
+    <string-array name="vpn_tunnel_dns_value" translatable="false">
+        <item>none</item>
+        <item>prefer</item>
+        <item>strict</item>
     </string-array>
     <string-array name="custom_subtype_entry" translatable="false">
         <item>sing-box outbound</item>
@@ -862,5 +937,15 @@
         <item>@string/warp_http3_fallback</item>
         <item>@string/warp_http3_only</item>
         <item>HTTP/2</item>
+    </string-array>
+    <string-array name="mieru_handshake_entry">
+        <item>@string/tri_state_default</item>
+        <item>HANDSHAKE_STANDARD</item>
+        <item>HANDSHAKE_NO_WAIT</item>
+    </string-array>
+    <string-array name="mieru_handshake_value" translatable="false">
+        <item></item>
+        <item>HANDSHAKE_STANDARD</item>
+        <item>HANDSHAKE_NO_WAIT</item>
     </string-array>
 </resources>

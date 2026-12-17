@@ -18,6 +18,7 @@ import io.nekohasekai.sagernet.outbound.link.LinkBuilder
 import io.nekohasekai.sagernet.outbound.link.LinkParser
 import io.nekohasekai.sagernet.outbound.link.ParsedLink
 import io.nekohasekai.sagernet.outbound.types.Masque
+import io.nekohasekai.sagernet.outbound.types.MasqueClient
 import io.nekohasekai.sagernet.outbound.types.Naive
 import io.nekohasekai.sagernet.outbound.types.TrustTunnel
 import io.nekohasekai.sagernet.validation.Issue
@@ -113,6 +114,7 @@ object OutboundChecks {
     private fun dialsTcp(out: Outbound): Boolean {
         // warpmasque falls back to HTTP/2 over TCP unless that is turned off.
         if (out is Masque) return out.http_version == 2 || !out.disable_version_fallback
+        if (out is MasqueClient) return out.dialsTcp()
         if (out.hasQuic()) return false
         if (out is TrustTunnel) return !out.quic
         if (out is Naive) return !out.quic
@@ -194,8 +196,8 @@ abstract class Outbound(@JvmField var type: String) {
      */
     fun effectiveSecurity(skipCert: Boolean): SecurityInfo {
         var info = security()
-        // Only TLS::Build injects skip_cert: naive builds its own TLS object, and custom JSON passes through untouched.
-        if (info.caVerified && hasTls() && !limitedTls() && skipCert) {
+        // TLS::Build and xrayTLS::Build inject skip_cert: naive builds its own TLS object, and custom JSON passes through untouched.
+        if (info.caVerified && (isXray() || (hasTls() && !limitedTls())) && skipCert) {
             info = info.copy(label = "Compromised", level = SecurityLevel.Weak, compromised = true)
         }
         if (!info.isDangerous) return info
@@ -309,8 +311,8 @@ abstract class Outbound(@JvmField var type: String) {
         if (OutboundChecks.customFragmentApplies(this, ctx)) {
             OutboundChecks.fragmentSettingsError(ctx).let { if (it.isNotEmpty()) return it }
         }
-        // Masque drops the Reality block and naive builds its own TLS object, so neither returns its error.
-        if (hasTls() && this !is Masque && !limitedTls()) {
+        // The MASQUE types drop the Reality block and naive builds its own TLS object, so none returns its error.
+        if (hasTls() && this !is Masque && this !is MasqueClient && !limitedTls()) {
             val tls = getTls()
             if (tls.enabled || mustTls()) return tls.reality.buildError()
         }
@@ -336,7 +338,7 @@ abstract class Outbound(@JvmField var type: String) {
     open fun parseFromLink(link: String): Boolean = parseFromLink(LinkParser.parse(link))
 
     /**
-     * outbound::ParseFromLink (Outbound.cpp:77-94) on an already parsed link: port (0 when absent or invalid),
+     * outbound::ParseFromLink (Outbound.cpp) on an already parsed link: port (0 when absent or invalid),
      * name from the fragment, the ACE host, and the dial fields. Subclasses call this with the link they parsed.
      */
     protected open fun parseFromLink(url: ParsedLink): Boolean {
@@ -348,6 +350,9 @@ abstract class Outbound(@JvmField var type: String) {
         }
         url.fragment?.let { name = it }
         server = url.host
+        // The core reads an IPv6 zone after a plain '%'; "%25" belongs to the URI form only (LinkParser decoded the zone).
+        val zone = server.indexOf("%25")
+        if (zone > 0 && server.contains(':')) server = server.substring(0, zone) + "%" + server.substring(zone + 3)
         dial.parseFromLink(url)
         return true
     }

@@ -244,6 +244,9 @@ class SagerNet : Application(),
         fun stopService() =
             application.sendBroadcast(Intent(Action.CLOSE).setPackage(application.packageName))
 
+        fun killSwitchOff() =
+            application.sendBroadcast(Intent(Action.KILL_SWITCH_OFF).setPackage(application.packageName))
+
         var underlyingNetwork: Network? = null
 
         var appVersionNameForDisplay = {

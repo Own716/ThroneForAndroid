@@ -10,6 +10,7 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.common.DnsTunnelChecks
+import io.nekohasekai.sagernet.outbound.common.ResolverFlavor
 import io.nekohasekai.sagernet.outbound.types.Dnstt
 import io.nekohasekai.sagernet.outbound.types.DnsttChecks
 import io.nekohasekai.sagernet.outbound.types.dnsTunnelNumberText
@@ -55,6 +56,7 @@ class DnsttSettingsActivity : BindingSettingsActivity<Dnstt>() {
         pbm.text("ssh_client_version")
         pbm.text("idle_timeout")
         pbm.text("keepalive_interval")
+        pbm.text("handshake_timeout")
     }
 
     private val socksRows = arrayOf("socks_username", "socks_password", "socks_udp_over_tcp")
@@ -68,7 +70,7 @@ class DnsttSettingsActivity : BindingSettingsActivity<Dnstt>() {
     private var selectedMode = MODE_CLASSIC
     private var payloadRow: Preference? = null
     private var defaultRows: List<Preference> = emptyList()
-    private val resolverList = ResolverListRow(KEY_RESOLVER_LIST)
+    private val resolverList = ResolverListRow(KEY_RESOLVER_LIST, ResolverFlavor.Dnstt)
 
     private fun native() = selectedMode == MODE_VAYDNS
 
@@ -98,6 +100,7 @@ class DnsttSettingsActivity : BindingSettingsActivity<Dnstt>() {
         public_key = public_key.trim()
         idle_timeout = idle_timeout.trim()
         keepalive_interval = keepalive_interval.trim()
+        handshake_timeout = handshake_timeout.trim()
         socks_username = socks_username.trim()
         ss_method = ss_method.trim()
         ssh_user = ssh_user.trim()
@@ -129,12 +132,14 @@ class DnsttSettingsActivity : BindingSettingsActivity<Dnstt>() {
             defaultSummary("max_qname_len") { if (native()) "101" else "253" },
             defaultSummary("idle_timeout") { if (native()) "10s" else "2m" },
             defaultSummary("keepalive_interval") { if (native()) "2s" else "10s" },
+            defaultSummary("handshake_timeout") { "15s" },
             defaultSummary(KEY_RPS) { null },
         )
         payloadRow = findPreference("payload")
 
         onMenu(KEY_MODE) { selected ->
             selectedMode = selected.ifEmpty { MODE_CLASSIC }
+            resolverList.flavor = if (selectedMode == MODE_CLASSIC) ResolverFlavor.Dnstt else ResolverFlavor.VayDns
             setVisible(native(), "record_type", "client_id_size")
             setVisible(selectedMode != MODE_CLASSIC, "max_qname_len")
             for (row in defaultRows) row.refreshSummary()
@@ -198,7 +203,7 @@ class DnsttSettingsActivity : BindingSettingsActivity<Dnstt>() {
         bind("client_id_size", Validation.Rules.int(0, 253))
         bind("max_qname_len", Validation.Rules.int(0, 253))
         bind(KEY_RPS) { text -> if (text.isEmpty() || RPS_TEXT.matches(text)) "" else vtr(R.string.validation_must_be_number) }
-        resolverList.bindValidation(this)
+        resolverList.bindValidation(this, "resolvers.lines")
     }
 
     companion object {

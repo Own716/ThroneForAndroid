@@ -107,12 +107,14 @@ data class GeneratorSettings(
     val resolveDomainStrategy: String = "",
     /** ruleset_mirror (SettingsRepo.h:201): the jsDelivr mirror of srslist rule-sets, 0 = GitHub itself. */
     val rulesetMirror: Int = 1,
-    /** adblock_enable (SettingsRepo.h:217): the adblock rule-set and its reject rule. */
+    /** adblock_enable (SettingsRepo.h:217): the adblock rule-set, its reject rule and its empty HTTPS-record DNS answer. */
     val adblockEnable: Boolean = false,
     /** enable_dns_routing (SettingsRepo.h:189): DNS rules for the route profile's direct and proxy sites. */
     val enableDnsRouting: Boolean = true,
     /** enable_tun_routing (SettingsRepo.h:222): the route profile's direct ip_cidr values bypass the tun. */
     val enableTunRouting: Boolean = false,
+    /** kill_switch: keeps the direct ip_cidr values in the tun even with [enableTunRouting]. */
+    val killSwitch: Boolean = false,
     /** enable_stats (SettingsRepo.h:118): route.find_process and the api service. */
     val trafficStats: Boolean = true,
     /**
@@ -172,6 +174,8 @@ data class GeneratorSettings(
      * ([ConfigGenerator.EMPTY_RULE_SET_PATH]) and downloads through `proxy`; DNS rules leave rule-sets out.
      */
     val deferRuleSets: Boolean = false,
+    /** Tags of the rule-sets the app bundles and has unpacked ([ConfigGenerator.BUNDLED_RULE_SET_DIR]). */
+    val bundledRuleSets: Set<String> = emptySet(),
 ) {
     /** The mixed inbound's `listen`: inbound_address as stored. */
     val mixedListen: String get() = inboundAddress

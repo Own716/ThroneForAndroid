@@ -1,12 +1,18 @@
 package io.nekohasekai.sagernet.outbound.config
 
 import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.link.Hosts
 import io.nekohasekai.sagernet.outbound.types.Custom
 import io.nekohasekai.sagernet.outbound.types.Dnstt
+import io.nekohasekai.sagernet.outbound.types.Ikev2
 import io.nekohasekai.sagernet.outbound.types.MasterDns
+import io.nekohasekai.sagernet.outbound.types.OpenConnect
+import io.nekohasekai.sagernet.outbound.types.OpenVpn
+import io.nekohasekai.sagernet.outbound.types.TUNNEL_DNS_NONE
+import io.nekohasekai.sagernet.outbound.types.TUNNEL_DNS_STRICT
 import java.util.TreeMap
 
 /** The tag vocabulary of generate.cpp:43-74. */
@@ -20,6 +26,7 @@ internal object Tags {
     const val DNS_LOCAL = "dns-local"
     const val DNS_FAKE = "dns-fake"
     const val DNS_HOSTS = "dns-hosts"
+    const val DNS_VPN_PREFIX = "dns-vpn"
     const val DNS_ECH_PREFIX = "dns-ech"
 
     const val DNS_IN = "dns-in"
@@ -122,6 +129,20 @@ internal class Prerequisites {
     val ruleSets = LinkedHashMap<String, String>()
 }
 
+/**
+ * hopEchResolver (generate_chain.cpp): the resolver a hop's ECH fetches its config list through, "" without one; one
+ * [DnsServers.parseDnsAddress] refuses, or a dhcp one, counts as unset.
+ */
+internal fun hopEchResolver(hop: Outbound): String {
+    if (!hop.hasTls()) return ""
+    val tls = hop.getTls()
+    if (!tls.enabled || !tls.ech.enabled) return ""
+    if (tls.ech.config.isNotEmpty() || tls.ech.config_path.isNotEmpty()) return ""
+    val resolver = QtStrings.trimmed(tls.ech.resolver)
+    val parsed = DnsServers.parseDnsAddress(resolver).address ?: return ""
+    return if (parsed.type == "dhcp") "" else resolver
+}
+
 /** The per-build state of generate.cpp:180-207 that the sections share; [ports] takes every bridge port reserved. */
 internal class BuildState(val forTest: Boolean, val ports: PortLease) {
     var singToXrayTransitioned = false
@@ -138,14 +159,23 @@ internal class BuildState(val forTest: Boolean, val ports: PortLease) {
     val singToXrayBridges = ArrayList<BridgeConfig>()
     val xrayToSingBridges = ArrayList<BridgeConfig>()
 
-    /** Names whose HTTPS record a hop's ECH needs to fetch; they must not resolve over the proxy they unlock. */
-    val echQueryNames = ArrayList<String>()
-
     /** DNS tunnel domains; a loopback stub resolver forwarding them back through the Tun must not reach dns-remote. */
     val dnsTunnelDomains = ArrayList<String>()
 
-    /** ECH query name -> the hop's own resolver, key-sorted like the desktop's QMap (generate.cpp:209). */
+    /** dns-ech server tag -> the resolver a hop's ECH fetches its config list through, key-sorted like the desktop's QMap. */
     val echResolvers = TreeMap<String, String>()
+
+    /**
+     * VPN endpoint hop tag -> "openvpn" | "openconnect" | "ikev2", which is also its DNS server type, while its tunnel
+     * DNS is on; key-sorted like the desktop's QMap.
+     */
+    val vpnEndpointTags = TreeMap<String, String>()
+
+    /** The tunnel whose DNS takes every query that would go to dns-remote; the last strict main hop wins. */
+    var vpnStrictTag = ""
+
+    /** The tunnels that carry only their advertised routes: as route.final they get the gate rules. */
+    val vpnGateTags = ArrayList<String>()
 
     // BuildConfigResult (generate.h:35-51)
     val coreConfig = JsonObject()
@@ -158,23 +188,10 @@ internal class BuildState(val forTest: Boolean, val ports: PortLease) {
 
     val failed: Boolean get() = error.isNotEmpty()
 
-    /**
-     * collectEchQueryName (generate.cpp:1403-1420): without a static config the core fetches the ECH list over DNS
-     * first, and via dns-remote that dials the same hop. The core queries query_server_name when set, else the TLS
-     * server name, else the dial host.
-     */
+    /** collectEchQueryName (generate_chain.cpp): records the dns-ech server the hop's ECH resolver needs, if it has one. */
     fun collectEchQueryName(hop: Outbound) {
-        if (!hop.hasTls()) return
-        val tls = hop.getTls()
-        if (!tls.enabled || !tls.ech.enabled) return
-        if (tls.ech.config.isNotEmpty() || tls.ech.config_path.isNotEmpty()) return
-        val name = Hosts.toAceHost(tls.ech.serverName.ifEmpty { tls.server_name }.ifEmpty { hop.server }.trim())
-        if (name.isEmpty() || Hosts.isIpAddress(name)) return
-        if (DnsServers.usableEchResolver(tls.ech.resolver)) {
-            if (!echResolvers.containsKey(name)) echResolvers[name] = tls.ech.resolver
-        } else if (!echQueryNames.contains(name)) {
-            echQueryNames.add(name)
-        }
+        val resolver = hopEchResolver(hop)
+        if (resolver.isNotEmpty()) echResolvers[echResolverTag(resolver)] = resolver
     }
 
     /** collectDnsTunnelDomains (generate.cpp). */
@@ -189,6 +206,20 @@ internal class BuildState(val forTest: Boolean, val ports: PortLease) {
             val name = Hosts.toAceHost(domain.trim()).lowercase().removeSuffix(".")
             if (name.isNotEmpty() && !dnsTunnelDomains.contains(name)) dnsTunnelDomains.add(name)
         }
+    }
+
+    /** buildSingboxChain's VPN-endpoint collection (generate_chain.cpp) for a hop rules can name; no auxiliary hops on Android. */
+    fun collectVpnEndpoint(tag: String, hop: Outbound) {
+        val (tunnelDns, gated) = when (hop) {
+            is OpenVpn -> hop.tunnel_dns to hop.only_advertised_routes
+            is OpenConnect -> hop.tunnel_dns to hop.only_advertised_routes
+            is Ikev2 -> hop.tunnel_dns to hop.only_advertised_routes
+            else -> return
+        }
+        if (tunnelDns != TUNNEL_DNS_NONE) vpnEndpointTags[tag] = hop.type
+        // Only the main profile owns the remote queries; a routing-rule tunnel keeps to the names it claims.
+        if (tunnelDns == TUNNEL_DNS_STRICT && (tag == Tags.PROXY || tag == Tags.WARP_BYPASS)) vpnStrictTag = tag
+        if (gated) vpnGateTags.add(tag)
     }
 
     /** bridgeIngressMismatch (generate.cpp:209-213). */

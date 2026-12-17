@@ -46,7 +46,8 @@ fun dnsttDisplayType(mode: String): String = if (mode == "vaydns") "VayDNS" else
 
 /** The Checks of dnstt.h. */
 object DnsttChecks {
-    const val MIN_MTU = 25
+    const val MIN_MTU = 80
+    const val VAYDNS_MIN_MTU = 25
 
     // The core's defaults: dnstt and VayDNS's compat mode, then native VayDNS.
     const val DNSTT_IDLE_NS = 120_000_000_000L
@@ -65,13 +66,13 @@ object DnsttChecks {
     /** QString::toDouble(&ok) on decimal text: null when Qt would report ok == false. */
     @JvmStatic
     fun parseNumber(text: String): Double? {
-        val t = text.trim()
+        val t = QtStrings.trimmed(text)
         return if (DECIMAL.matches(t)) t.toDoubleOrNull() else null
     }
 
     @JvmStatic
     fun dnsttPublicKey(text: String): String {
-        if (Validation.hex(text.trim(), 64, 64, true, Empty.Required).isEmpty()) return ""
+        if (Validation.hex(QtStrings.trimmed(text), 64, 64, true, Empty.Required).isEmpty()) return ""
         return vtr(R.string.validation_dnstt_public_key)
     }
 
@@ -91,11 +92,12 @@ object DnsttChecks {
 
     /**
      * Payload bytes per query as the core computes them, dnstt-client nameCapacity and VayDNS's QNAME budget: labels
-     * cost a length byte each, base32 carries 5 bits per character. The core refuses fewer than [MIN_MTU].
+     * cost a length byte each, base32 carries 5 bits per character. The core refuses fewer than [MIN_MTU] in dnstt mode,
+     * [VAYDNS_MIN_MTU] in either VayDNS mode.
      */
     @JvmStatic
     fun dnsttMtu(mode: String, compat: Boolean, domain: String, maxQnameLen: Int, clientIdSize: Int): Int {
-        val name = Hosts.toAceHost(domain.trim()).trimEnd('.')
+        val name = Hosts.toAceHost(QtStrings.trimmed(domain)).trimEnd('.')
         var used = 0
         for (label in name.split('.')) if (label.isNotEmpty()) used += label.length + 1
         var capacity = 254 - used
@@ -112,8 +114,11 @@ object DnsttChecks {
     @JvmStatic
     fun dnsttMtuError(mode: String, compat: Boolean, domain: String, maxQnameLen: Int, clientIdSize: Int): String {
         val mtu = dnsttMtu(mode, compat, domain, maxQnameLen, clientIdSize)
-        if (mtu >= MIN_MTU) return ""
-        return vtr(R.string.validation_dnstt_mtu, maxOf(mtu, 0).toString(), MIN_MTU.toString())
+        val vay = mode == "vaydns"
+        val floor = if (vay) VAYDNS_MIN_MTU else MIN_MTU
+        if (mtu >= floor) return ""
+        if (!vay) return vtr(R.string.validation_dnstt_mtu_domain, maxOf(mtu, 0).toString(), floor.toString())
+        return vtr(R.string.validation_dnstt_mtu, maxOf(mtu, 0).toString(), floor.toString())
     }
 
     @JvmStatic
@@ -127,8 +132,8 @@ object DnsttChecks {
     @JvmStatic
     fun dnsttKeepalive(mode: String, compat: Boolean, idleTimeout: String, keepalive: String): String {
         val vay = vayNative(mode, compat)
-        val idle = if (idleTimeout.isBlank()) (if (vay) VAYDNS_IDLE_NS else DNSTT_IDLE_NS) else Validation.parseDurationNs(idleTimeout.trim())
-        val alive = if (keepalive.isBlank()) (if (vay) VAYDNS_KEEPALIVE_NS else DNSTT_KEEPALIVE_NS) else Validation.parseDurationNs(keepalive.trim())
+        val idle = if (QtStrings.trimmed(idleTimeout).isEmpty()) (if (vay) VAYDNS_IDLE_NS else DNSTT_IDLE_NS) else Validation.parseDurationNs(QtStrings.trimmed(idleTimeout))
+        val alive = if (QtStrings.trimmed(keepalive).isEmpty()) (if (vay) VAYDNS_KEEPALIVE_NS else DNSTT_KEEPALIVE_NS) else Validation.parseDurationNs(QtStrings.trimmed(keepalive))
         if (idle == null || alive == null || idle <= 0 || alive <= 0 || alive < idle) return ""
         return vtr(R.string.validation_dnstt_keepalive)
     }
@@ -167,6 +172,7 @@ class Dnstt : Outbound("dnstt") {
     @JvmField var rps: Double = 0.0
     @JvmField var idle_timeout: String = ""
     @JvmField var keepalive_interval: String = ""
+    @JvmField var handshake_timeout: String = ""
     @JvmField var resolvers: ResolverSource = ResolverSource()
     @JvmField var resolver_strategy: String = ""
 
@@ -222,20 +228,21 @@ class Dnstt : Outbound("dnstt") {
         obj["mode"] = mode.ifEmpty { "dnstt" }
         if (mode == "vaydns" && dnstt_compat) obj["dnstt_compat"] = true
         if (domain.isNotEmpty()) obj["domain"] = domain
-        if (public_key.isNotEmpty()) obj["public_key"] = public_key.trim().lowercase()
+        if (public_key.isNotEmpty()) obj["public_key"] = QtStrings.trimmed(public_key).lowercase()
         if (record_type.isNotEmpty()) obj["record_type"] = record_type
         if (client_id_size > 0) obj["client_id_size"] = client_id_size
         if (max_qname_len > 0) obj["max_qname_len"] = max_qname_len
         if (rps > 0) obj["rps"] = rps
-        idle_timeout.trim().let { if (it.isNotEmpty()) obj["idle_timeout"] = it }
-        keepalive_interval.trim().let { if (it.isNotEmpty()) obj["keepalive_interval"] = it }
+        QtStrings.trimmed(idle_timeout).let { if (it.isNotEmpty()) obj["idle_timeout"] = it }
+        QtStrings.trimmed(keepalive_interval).let { if (it.isNotEmpty()) obj["keepalive_interval"] = it }
+        QtStrings.trimmed(handshake_timeout).let { if (it.isNotEmpty()) obj["handshake_timeout"] = it }
         if (resolver_strategy.isNotEmpty()) obj["resolver_strategy"] = resolver_strategy
         if (backend.isNotEmpty() && backend in dnsttBackends) obj[backend] = backendObject()
     }
 
     /** dnsttReadBool: null when the text is no boolean (reported). */
     private fun readBool(field: String, text: String): Boolean? {
-        val value = text.trim().lowercase()
+        val value = QtStrings.trimmed(text).lowercase()
         return when (value) {
             "true", "1", "yes" -> true
             "", "false", "0", "no" -> false
@@ -248,20 +255,20 @@ class Dnstt : Outbound("dnstt") {
 
     private fun readVayKnobs(params: Map<String, String>) {
         if (params.containsKey("dnstt-compat")) readBool("dnstt_compat", params["dnstt-compat"].orEmpty())?.let { dnstt_compat = it }
-        params["record-type"].orEmpty().trim().lowercase().let { text ->
+        QtStrings.trimmed(params["record-type"].orEmpty()).lowercase().let { text ->
             if (text.isNotEmpty() && acceptOptional("record_type", DnsttChecks.dnsttRecordType(mode, dnstt_compat, text), text)) record_type = text
         }
-        params["clientid-size"].orEmpty().trim().let { text ->
+        QtStrings.trimmed(params["clientid-size"].orEmpty()).let { text ->
             if (text.isEmpty()) return@let
             val message = Validation.int(text, 0, 253).ifEmpty {
                 DnsttChecks.dnsttClientIdSize(mode, dnstt_compat, QtStrings.toInt(text))
             }
             if (acceptOptional("client_id_size", message, text)) client_id_size = QtStrings.toInt(text)
         }
-        params["idle-timeout"].orEmpty().trim().let { text ->
+        QtStrings.trimmed(params["idle-timeout"].orEmpty()).let { text ->
             if (text.isNotEmpty() && acceptOptional("idle_timeout", Validation.duration(text, DnsttChecks.positiveDuration), text)) idle_timeout = text
         }
-        params["keepalive"].orEmpty().trim().let { text ->
+        QtStrings.trimmed(params["keepalive"].orEmpty()).let { text ->
             if (text.isNotEmpty() && acceptOptional("keepalive_interval", Validation.duration(text, DnsttChecks.positiveDuration), text)) {
                 keepalive_interval = text
             }
@@ -283,7 +290,7 @@ class Dnstt : Outbound("dnstt") {
         mode = parsed.transport
         name = parsed.tag
         domain = Hosts.toAceHost(parsed.domain)
-        public_key = params["pubkey"].orEmpty().trim()
+        public_key = QtStrings.trimmed(params["pubkey"].orEmpty())
         // The spec gives these knobs to VayDNS only.
         if (mode == "vaydns") readVayKnobs(params)
 
@@ -303,7 +310,7 @@ class Dnstt : Outbound("dnstt") {
             }
             "shadowsocks" -> {
                 backend = "shadowsocks"
-                ss_method = params["method"].orEmpty().trim().lowercase()
+                ss_method = QtStrings.trimmed(params["method"].orEmpty()).lowercase()
                 ss_password = password
             }
             "custom" -> backend = ""
@@ -320,36 +327,43 @@ class Dnstt : Outbound("dnstt") {
         return true
     }
 
-    // "ip:port:flag" in every published sample; the transport field names how the resolver is reached.
-    private fun slipnetResolver(text: String, transport: String): String {
-        val parts = text.split(':').toMutableList()
-        if (parts.size == 3) parts.removeAt(parts.size - 1)
-        val address = parts.joinToString(":")
-        if (address.isEmpty()) return ""
-        return when (val kind = transport.trim().lowercase()) {
-            "", "udp" -> address
-            "tcp" -> "tcp://$address"
-            "dot", "tls" -> "tls://$address"
-            else -> {
-                ParseDiag.warn("resolvers", vtr(R.string.validation_dnstt_slipnet_resolver_transport), kind)
-                address
-            }
+    // Entries are host:port:authoritative, where the flag only concerns Slipstream.
+    private fun slipnetResolvers(list: String, type: String): List<String> {
+        val lines = ArrayList<String>()
+        for (entry in QtStrings.splitSkipEmpty(list, ",")) {
+            val parts = QtStrings.trimmed(entry).split(':').toMutableList()
+            if (parts.size >= 3) parts.removeAt(parts.size - 1)
+            var port = (if (parts.size >= 2) QtStrings.toIntOrNull(QtStrings.trimmed(parts.removeAt(parts.size - 1))) else null) ?: 53
+            val host = QtStrings.trimmed(parts.joinToString(":"))
+            if (host.isEmpty() || port < 1 || port > 65535) continue
+            // SlipNet dials DoT on 853 when an entry keeps the DNS port.
+            if (type == "tls" && port == 53) port = 853
+            lines.add(ResolverSources.dnsttObjectLine(jsonObjectOf("type" to type, "server" to host, "server_port" to port)).line)
         }
+        return lines
     }
 
-    // SlipNet publishes no spec: positional '|' fields inferred from public links of versions 16 to 28.
+    // The PEM text in base64, or a bare key body told from its DER structure.
+    private fun slipnetPrivateKey(text: String): String {
+        if (text.contains("-----BEGIN ")) return text
+        val pem = QtStrings.trimmed(String(DnsTunnels.base64(text), Charsets.UTF_8))
+        if (pem.contains("-----BEGIN ")) return pem
+        return DnsTunnels.privateKeyPem(text)
+    }
+
+    // SlipNet's exporter format (ConfigExporter.kt) of versions 16 to 30: positional '|' fields.
     private fun parseSlipnet(link: String): Boolean {
         var payload = link.substring(10)
         val hash = payload.indexOf('#')
         if (hash >= 0) payload = payload.substring(0, hash)
-        val bytes = DnsTunnels.base64(payload.trim())
+        val bytes = DnsTunnels.base64(QtStrings.trimmed(payload))
         if (bytes.isEmpty()) {
             ParseDiag.error("link", vtr(R.string.validation_import_link_damaged_base64))
             return false
         }
         val fields = String(bytes, Charsets.UTF_8).split('|')
         fun raw(index: Int) = fields.getOrElse(index) { "" }
-        fun field(index: Int) = raw(index).trim()
+        fun field(index: Int) = QtStrings.trimmed(raw(index))
         val version = QtStrings.toIntOrNull(field(0))
         if (version == null || version < 16) {
             ParseDiag.error("link", vtr(R.string.validation_slipnet_version), field(0).take(16))
@@ -365,7 +379,12 @@ class Dnstt : Outbound("dnstt") {
             ParseDiag.error("link", vtr(R.string.validation_slipnet_short))
             return false
         }
-        if (version > 28) ParseDiag.warn("link", vtr(R.string.validation_slipnet_newer), field(0))
+        if (version > 30) ParseDiag.warn("link", vtr(R.string.validation_slipnet_newer), field(0))
+        // SlipNet exports a locked profile only encrypted or inside a password-protected bundle.
+        if (field(31) == "1") {
+            ParseDiag.error("link", vtr(R.string.validation_slipnet_locked))
+            return false
+        }
 
         var type = field(1).lowercase()
         val sshType = type.endsWith("_ssh")
@@ -385,17 +404,45 @@ class Dnstt : Outbound("dnstt") {
         name = field(2)
         domain = Hosts.toAceHost(field(3))
         public_key = field(11)
-        val resolver = slipnetResolver(field(4), field(22))
-        if (resolver.isNotEmpty()) resolvers.lines = ResolverSources.importLines(listOf(resolver), ResolverFlavor.Dnstt, "resolvers")
+
+        val lines: List<String>
+        val transport = field(22).lowercase()
+        if (transport == "doh" || transport == "https") {
+            // The DoH server SlipNet falls back to when the profile names none.
+            lines = listOf(field(21).ifEmpty { "https://dns.google/dns-query" })
+        } else {
+            var resolverType = "udp"
+            if (transport == "tcp") {
+                resolverType = "tcp"
+            } else if (transport == "dot" || transport == "tls") {
+                resolverType = "tls"
+            } else if (transport.isNotEmpty() && transport != "udp") {
+                ParseDiag.warn("resolvers", vtr(R.string.validation_dnstt_slipnet_resolver_transport), transport.take(16))
+            }
+            // A profile exported with hidden resolvers leaves the visible list empty.
+            lines = slipnetResolvers(if (field(36) == "1" && field(37).isNotEmpty()) field(37) else field(4), resolverType)
+        }
+        resolvers.lines = ResolverSources.importLines(lines, ResolverFlavor.Dnstt, "resolvers")
+        // SlipNet reads any mode but "roundrobin", or none before version 23, as fanout.
+        if (field(60) != "roundrobin") resolver_strategy = "fanout"
+
         if (sshType || field(14) == "1") {
             backend = "ssh"
             ssh_user = field(15)
-            ssh_password = raw(16)
-            val key = field(24)
-            if (key.isNotEmpty()) {
-                val pem = if (key.contains("-----BEGIN ")) key else DnsTunnels.privateKeyPem(key)
-                if (pem.isEmpty()) ParseDiag.warn("ssh_private_key", vtr(R.string.validation_dnst_ssh_key_unreadable))
-                ssh_private_key = pem
+            if (field(23) == "key") {
+                val key = field(24)
+                if (key.isNotEmpty()) {
+                    ssh_private_key = slipnetPrivateKey(key)
+                    if (ssh_private_key.isEmpty()) ParseDiag.warn("ssh_private_key", vtr(R.string.validation_dnst_ssh_key_unreadable))
+                }
+                val text = field(25)
+                if (text.isNotEmpty()) {
+                    val passphrase = DnsTunnels.base64(text)
+                    if (passphrase.isEmpty()) ParseDiag.warn("ssh_private_key_passphrase", vtr(R.string.validation_slipnet_passphrase_unreadable))
+                    ssh_private_key_passphrase = String(passphrase, Charsets.UTF_8)
+                }
+            } else {
+                ssh_password = raw(16)
             }
         } else {
             backend = "socks"
@@ -404,22 +451,35 @@ class Dnstt : Outbound("dnstt") {
         }
 
         if (mode == "vaydns") {
+            dnstt_compat = field(41) == "1"
+            // SlipNet passes TXT and a 101-byte QNAME as defaults, and the compat wire always uses TXT.
             field(42).lowercase().let { text ->
-                if (text.isNotEmpty() && acceptOptional("record_type", DnsttChecks.dnsttRecordType(mode, false, text), text)) record_type = text
+                if (text.isNotEmpty() && text != "txt" && !dnstt_compat &&
+                    acceptOptional("record_type", DnsttChecks.dnsttRecordType(mode, false, text), text)
+                ) record_type = text
             }
             field(43).let { text ->
-                if (text.isNotEmpty() && text != "0" && acceptOptional("max_qname_len", Validation.int(text, 1, 253), text)) {
+                if (text.isNotEmpty() && text != "0" && text != "101" && acceptOptional("max_qname_len", Validation.int(text, 1, 253), text)) {
                     max_qname_len = QtStrings.toInt(text)
                 }
             }
             field(44).let { text ->
-                if (text.isNotEmpty() && text != "0") {
+                if (text.isNotEmpty()) {
                     val value = DnsttChecks.parseNumber(text)
-                    if (acceptOptional("rps", DnsttChecks.dnsttRps(value ?: Double.NaN), text)) rps = value ?: 0.0
+                    if ((value == null || value != 0.0) && acceptOptional("rps", DnsttChecks.dnsttRps(value ?: Double.NaN), text)) rps = value ?: 0.0
                 }
             }
+            // Whole seconds, 0 for the mode's default.
+            fun readSeconds(index: Int, name: String): String? {
+                val text = field(index)
+                if (text.isEmpty() || text == "0") return null
+                val duration = text + "s"
+                return if (acceptOptional(name, Validation.duration(duration, DnsttChecks.positiveDuration), text)) duration else null
+            }
+            readSeconds(45, "idle_timeout")?.let { idle_timeout = it }
+            readSeconds(46, "keepalive_interval")?.let { keepalive_interval = it }
             field(49).let { text ->
-                if (text.isNotEmpty() && text != "0" && acceptOptional("client_id_size", Validation.int(text, 1, 253), text)) {
+                if (!dnstt_compat && text.isNotEmpty() && text != "0" && acceptOptional("client_id_size", Validation.int(text, 1, 253), text)) {
                     client_id_size = QtStrings.toInt(text)
                 }
             }
@@ -447,18 +507,19 @@ class Dnstt : Outbound("dnstt") {
         super.parseFromJson(obj)
         server = ""
         serverPort = 0
-        if (obj.contains("mode")) mode = obj.string("mode").trim().lowercase()
+        if (obj.contains("mode")) mode = QtStrings.trimmed(obj.string("mode")).lowercase()
         if (mode.isEmpty()) mode = "dnstt"
         dnstt_compat = obj.bool("dnstt_compat")
-        if (obj.contains("domain")) domain = Hosts.toAceHost(obj.string("domain").trim())
-        if (obj.contains("public_key")) public_key = obj.string("public_key").trim()
-        if (obj.contains("record_type")) record_type = obj.string("record_type").trim().lowercase()
+        if (obj.contains("domain")) domain = Hosts.toAceHost(QtStrings.trimmed(obj.string("domain")))
+        if (obj.contains("public_key")) public_key = QtStrings.trimmed(obj.string("public_key"))
+        if (obj.contains("record_type")) record_type = QtStrings.trimmed(obj.string("record_type")).lowercase()
         client_id_size = obj.int("client_id_size")
         max_qname_len = obj.int("max_qname_len")
         rps = obj.double("rps")
-        if (obj.contains("idle_timeout")) idle_timeout = obj.string("idle_timeout").trim()
-        if (obj.contains("keepalive_interval")) keepalive_interval = obj.string("keepalive_interval").trim()
-        if (obj.contains("resolver_strategy")) resolver_strategy = obj.string("resolver_strategy").trim().lowercase()
+        if (obj.contains("idle_timeout")) idle_timeout = QtStrings.trimmed(obj.string("idle_timeout"))
+        if (obj.contains("keepalive_interval")) keepalive_interval = QtStrings.trimmed(obj.string("keepalive_interval"))
+        if (obj.contains("handshake_timeout")) handshake_timeout = QtStrings.trimmed(obj.string("handshake_timeout"))
+        if (obj.contains("resolver_strategy")) resolver_strategy = QtStrings.trimmed(obj.string("resolver_strategy")).lowercase()
         tcp_fallback = obj.bool("tcp_fallback")
 
         if (obj.contains("resolvers")) {
@@ -495,7 +556,7 @@ class Dnstt : Outbound("dnstt") {
         fun udpOverTcp(): Boolean = if (options.isObject("udp_over_tcp")) options.obj("udp_over_tcp").bool("enabled") else options.bool("udp_over_tcp")
         fun nonBlankItems(key: String): MutableList<String> {
             val items = if (options.isString(key)) listOf(options.string(key)) else options.array(key).strings()
-            return items.map { it.trim() }.filterTo(ArrayList()) { it.isNotEmpty() }
+            return items.map { QtStrings.trimmed(it) }.filterTo(ArrayList()) { it.isNotEmpty() }
         }
         when (backend) {
             "socks" -> {
@@ -504,7 +565,7 @@ class Dnstt : Outbound("dnstt") {
                 socks_udp_over_tcp = udpOverTcp()
             }
             "shadowsocks" -> {
-                ss_method = options.string("method").trim().lowercase()
+                ss_method = QtStrings.trimmed(options.string("method")).lowercase()
                 ss_password = options.string("password")
                 ss_udp_over_tcp = udpOverTcp()
             }
@@ -534,13 +595,13 @@ class Dnstt : Outbound("dnstt") {
         link.transport = if (mode == "vaydns") "vaydns" else "dnstt"
         link.backend = backend.ifEmpty { "custom" }
         val params = link.params
-        params["pubkey"] = public_key.trim().lowercase()
+        params["pubkey"] = QtStrings.trimmed(public_key).lowercase()
         if (mode == "vaydns") {
             params["record-type"] = record_type
             if (dnstt_compat) params["dnstt-compat"] = "true"
             if (client_id_size > 0) params["clientid-size"] = client_id_size.toString()
-            params["idle-timeout"] = idle_timeout.trim()
-            params["keepalive"] = keepalive_interval.trim()
+            params["idle-timeout"] = QtStrings.trimmed(idle_timeout)
+            params["keepalive"] = QtStrings.trimmed(keepalive_interval)
         }
         var needsJson = false
         when (backend) {
@@ -551,7 +612,7 @@ class Dnstt : Outbound("dnstt") {
             "ssh" -> {
                 params["user"] = ssh_user
                 params["password"] = ssh_password
-                val key = ssh_private_key.trim()
+                val key = QtStrings.trimmed(ssh_private_key)
                 if (key.isNotEmpty()) {
                     params["pk"] = key
                     needsJson = DnsTunnels.privateKeyParam(key).isEmpty()
@@ -579,7 +640,7 @@ class Dnstt : Outbound("dnstt") {
 
     /** dnstt::ExportIdentity (dnstt.cpp). */
     override fun exportIdentity(): JsonObject {
-        val obj = jsonObjectOf("type" to "dnstt", "mode" to mode, "domain" to domain.lowercase(), "public_key" to public_key.trim().lowercase())
+        val obj = jsonObjectOf("type" to "dnstt", "mode" to mode, "domain" to domain.lowercase(), "public_key" to QtStrings.trimmed(public_key).lowercase())
         if (mode == "vaydns" && dnstt_compat) obj["dnstt_compat"] = true
         if (backend.isNotEmpty()) {
             val identity = jsonObjectOf("type" to backend)
@@ -599,7 +660,7 @@ class Dnstt : Outbound("dnstt") {
         obj["type"] = "dnstt"
         obj.merge(baseBuild(ctx))
         writeCommon(obj)
-        val built = ResolverSources.build(resolvers, ResolverFlavor.Dnstt, displayTypeAndName(), ctx)
+        val built = ResolverSources.build(resolvers, if (mode == "vaydns") ResolverFlavor.VayDns else ResolverFlavor.Dnstt, displayTypeAndName(), ctx)
         if (built.error.isNotEmpty()) return BuildResult(JsonObject(), built.error)
         if (tcp_fallback) {
             for (resolver in built.resolvers) {
@@ -633,10 +694,11 @@ class Dnstt : Outbound("dnstt") {
         issues.addIssue(Severity.Error, "idle_timeout", Validation.duration(idle_timeout, DnsttChecks.positiveDuration), idle_timeout)
         issues.addIssue(Severity.Error, "keepalive_interval", Validation.duration(keepalive_interval, DnsttChecks.positiveDuration), keepalive_interval)
         issues.addIssue(Severity.Error, "keepalive_interval", DnsttChecks.dnsttKeepalive(mode, dnstt_compat, idle_timeout, keepalive_interval), keepalive_interval)
+        issues.addIssue(Severity.Error, "handshake_timeout", Validation.duration(handshake_timeout, DnsttChecks.positiveDuration), handshake_timeout)
         for (line in resolvers.lines) {
             val message = ResolverChecks.dnsttLine(line)
             if (message.isNotEmpty()) {
-                issues.addIssue(Severity.Error, "resolvers", message, line.trim())
+                issues.addIssue(Severity.Error, "resolvers", message, QtStrings.trimmed(line))
                 break
             }
         }

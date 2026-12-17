@@ -25,7 +25,7 @@
 
 * 📶 **TUN 180s 长连接抗断流**：UDP 超时放宽至 180 秒，结合平滑切换打断与全锥型 NAT，彻底解决通话与息屏断流。
 
-* 🔄 **官方 v2.1.1 特性同步**：在 v2.1.0 功能基础上，合入批量导入配置与 ZIP、订阅分组和详情卡片改进、JSON 规则集、SOCKS 网络网关、WARP 端点查找与测速修复，以及匹配的 ThroneCore。详见 [官方发行说明](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.1)。
+* 🔄 **官方 v2.1.2 特性同步**：同步官方全部特性，新增 IKEv2 配置、VPN Kill Switch 断网锁、复合测试、导航交互与分组列表重构、多协议链接/Snell 5/Proxy Providers 导入、华为息屏 `specialUse` 修复及 Go 1.27.5 最新核心。
 
 * 📦 **独立包名无感升级**：采用独立包名 `com.nb4a.throne.fork`，与官方原版并存，版本规范递增，覆盖安装不报错。
 

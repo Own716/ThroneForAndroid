@@ -11,6 +11,7 @@ import io.nekohasekai.sagernet.outbound.link.Base64Strict
 import io.nekohasekai.sagernet.outbound.link.LinkParser
 import io.nekohasekai.sagernet.outbound.link.LinkQuery
 import io.nekohasekai.sagernet.outbound.types.Http
+import io.nekohasekai.sagernet.outbound.types.MasqueClient
 import io.nekohasekai.sagernet.outbound.types.Shadowsocks
 import io.nekohasekai.sagernet.outbound.types.Socks
 import io.nekohasekai.sagernet.validation.vtr
@@ -38,12 +39,21 @@ object OutboundFactory {
     @JvmField
     val ALL_TYPES: List<String> = listOf(
         "socks", "http", "shadowsocks", "chain", "autoselector", "vmess", "trojan", "vless", "xrayvless", "hysteria",
-        "tuic", "trusttunnel", "anytls", "mieru", "snell", "shadowtls", "wireguard", "masque", "openvpn",
-        "openconnect", "tailscale", "ssh", "custom", "extracore", "naive", "direct", "dnstt", "masterdns",
+        "tuic", "trusttunnel", "anytls", "mieru", "snell", "shadowtls", "wireguard", "masque", "masque-client",
+        "openvpn", "openconnect", "ikev2", "tailscale", "ssh", "custom", "extracore", "naive", "direct", "dnstt",
+        "masterdns",
     )
 
-    /** OutboundFactory.cpp:44 and the JSON alias of openvpn.cpp:157-158. */
-    private val TYPE_ALIASES = mapOf("hysteria2" to "hysteria", "openvpn-client" to "openvpn")
+    /** The aliases of the Protocols registry (Protocols.cpp): hysteria2, openvpn-client and ikev2-client. */
+    private val TYPE_ALIASES = mapOf("hysteria2" to "hysteria", "openvpn-client" to "openvpn", "ikev2-client" to "ikev2")
+
+    /** The VpnEndpoint flag of the Protocols registry: endpoints with a handshake, pushed routes and tunnel DNS. */
+    @JvmField
+    val VPN_ENDPOINT_TYPES: Set<String> = setOf("openvpn", "openconnect", "ikev2")
+
+    /** Protocols::Is(type, VpnEndpoint). */
+    @JvmStatic
+    fun isVpnEndpoint(type: String): Boolean = canonicalType(type) in VPN_ENDPOINT_TYPES
 
     /**
      * Not ported (tailscale), desktop-only (extracore) or retired (tor, psiphon, juicity); always an [InvalidOutbound].
@@ -58,8 +68,9 @@ object OutboundFactory {
         "vmess" to "Vmess", "trojan" to "Trojan", "vless" to "Vless", "xrayvless" to "XrayVless",
         "hysteria" to "Hysteria", "tuic" to "Tuic", "trusttunnel" to "TrustTunnel",
         "anytls" to "AnyTls", "mieru" to "Mieru", "snell" to "Snell", "shadowtls" to "ShadowTls",
-        "wireguard" to "WireGuard", "masque" to "Masque", "openvpn" to "OpenVpn", "openconnect" to "OpenConnect",
-        "ssh" to "Ssh", "custom" to "Custom", "naive" to "Naive", "direct" to "Direct", "chain" to "Chain",
+        "wireguard" to "WireGuard", "masque" to "Masque", "masque-client" to "MasqueClient",
+        "openvpn" to "OpenVpn", "openconnect" to "OpenConnect",
+        "ikev2" to "Ikev2", "ssh" to "Ssh", "custom" to "Custom", "naive" to "Naive", "direct" to "Direct", "chain" to "Chain",
         "autoselector" to "AutoSelector", "dnstt" to "Dnstt", "masterdns" to "MasterDns",
     )
 
@@ -125,14 +136,23 @@ object OutboundFactory {
         Protocol("vless", listOf("vless://"), listOf("vless"), listOf("vless")),
         Protocol("trojan", listOf("trojan://"), listOf("trojan"), listOf("trojan")),
         Protocol("anytls", listOf("anytls://"), listOf("anytls"), listOf("anytls")),
-        Protocol("mieru", listOf("mierus://", "mieru://"), listOf("mieru"), emptyList()),
+        Protocol("mieru", listOf("mierus://", "mieru://"), listOf("mieru"), listOf("mieru")),
         Protocol("snell", listOf("snell://"), listOf("snell"), listOf("snell")),
-        Protocol("hysteria", listOf("hysteria://", "hysteria2://", "hy2://"), listOf("hysteria", "hysteria2"), listOf("hysteria", "hysteria2")),
+        Protocol(
+            "hysteria",
+            listOf("hysteria://", "hysteria2://", "hy2://", "hysteria2+realm://", "hy2+realm://", "hysteria2+realm+http://", "hy2+realm+http://"),
+            listOf("hysteria", "hysteria2"), listOf("hysteria", "hysteria2"),
+        ),
         Protocol("tuic", listOf("tuic://"), listOf("tuic"), listOf("tuic")),
-        Protocol("trusttunnel", listOf("tt://"), listOf("trusttunnel"), emptyList()),
+        Protocol("trusttunnel", listOf("tt://"), listOf("trusttunnel"), listOf("trusttunnel")),
         Protocol("shadowtls", listOf("shadowtls://"), listOf("shadowtls"), emptyList()),
-        Protocol("wireguard", listOf("awg://", "wg://", "wireguard://"), listOf("wireguard"), listOf("wireguard")),
-        Protocol("masque", emptyList(), listOf("masque"), listOf("masque")),
+        Protocol("wireguard", listOf("awg://", "amneziawg://", "wg://", "wireguard://", "warp://"), listOf("wireguard", "awg"), listOf("wireguard")),
+        // masque:// links with Basic sign-in go to masque-client, see parseLink.
+        Protocol("masque", listOf("masque://"), listOf("masque"), listOf("masque")),
+        Protocol("masque-client", emptyList(), listOf("masque-client"), emptyList()),
+        Protocol("openvpn", emptyList(), listOf("openvpn-client"), listOf("openvpn")),
+        Protocol("openconnect", emptyList(), listOf("openconnect"), emptyList()),
+        Protocol("ikev2", emptyList(), listOf("ikev2-client"), emptyList()),
         Protocol("ssh", listOf("ssh://"), listOf("ssh"), listOf("ssh")),
         Protocol("naive", listOf("naive+https://", "naive+quic://"), listOf("naive"), emptyList()),
         // dnst:// links of the masterdns transport go to masterdns, see parseLink.
@@ -163,11 +183,11 @@ object OutboundFactory {
 
     /** linkEnablesTls (utils.cpp): the Tls.parseFromLink rule, a known security value, else an sni/peer unless security is explicitly off. */
     private fun linkEnablesTls(query: LinkQuery): Boolean {
-        val security = query.value("security").trim().lowercase()
+        val security = QtStrings.trimmed(query.valueFully("security")).lowercase()
         if (security == "tls" || security == "true" || security == "1" || security == "reality") return true
         if (security == "none" || security == "false" || security == "0") return false
         // parseFromLink reads sni first and lets peer overwrite it.
-        val serverName = if (query.has("peer")) query.value("peer") else query.value("sni")
+        val serverName = QtStrings.trimmed(query.valueFully(if (query.has("peer")) "peer" else "sni"))
         return serverName.isNotEmpty()
     }
 
@@ -207,9 +227,9 @@ object OutboundFactory {
         val url = LinkParser.parse(link)
         if (!url.isValid) return false
         val query = url.query
-        val transport = normalizeXrayNetwork(query.value("type"))
-        val encryption = query.value("encryption")
-        val reality = query.value("security").trim().lowercase() == "reality"
+        val transport = normalizeXrayNetwork(QtStrings.trimmed(query.valueFully("type")))
+        val encryption = query.valueFully("encryption")
+        val reality = QtStrings.trimmed(query.valueFully("security")).lowercase() == "reality"
         val xrayOnly = query.has("fm") ||
             query.has("finalmask") ||
             // sing-box has no counterpart to verifyPeerCertByName
@@ -217,14 +237,16 @@ object OutboundFactory {
             // sing-box rejects the CBC suites `cs` is used for; Xray accepts them with fp=unsafe
             query.has("cs") ||
             // sing-box VLESS takes only "" and xtls-rprx-vision
-            query.value("flow").trim().lowercase() == "xtls-rprx-vision-udp443" ||
+            QtStrings.trimmed(query.valueFully("flow")).lowercase() == "xtls-rprx-vision-udp443" ||
             (encryption.isNotEmpty() && encryption != "none") ||
-            query.value("extra").isNotEmpty() ||
+            query.valueFully("extra").isNotEmpty() ||
             // sing-box REALITY cannot verify the ML-DSA-65 signature
-            (reality && query.value("pqv").isNotBlank())
+            (reality && QtStrings.trimmed(query.valueFully("pqv")).isNotEmpty()) ||
+            // sing-box's gRPC escapes a custom path (a service name starting with '/'), which Xray dials
+            (transport == "grpc" && query.valueFully("serviceName").startsWith('/'))
         // sing-box's http transport speaks the raw HTTP header only in plaintext; TLS (which a bare sni also enables) turns it into h2
         val rawHttpOverTls = (transport.isEmpty() || transport == "raw") &&
-            query.value("headerType") == "http" &&
+            query.valueFully("headerType") == "http" &&
             linkEnablesTls(query)
         return useXrayVless(VlessTraits(transport, reality, xrayOnly, rawHttpOverTls), preference)
     }
@@ -252,7 +274,7 @@ object OutboundFactory {
         // ExportJsonLink emits the url-safe alphabet, which the standard decoder rejects whenever '-' or '_' occurs
         if ((dataBytes == null || dataBytes.isEmpty()) && throneAdd) dataBytes = Base64Strict.decode(url.path.drop(1), urlSafe = true)
         if (dataBytes == null || dataBytes.isEmpty()) return null
-        val data = JsonInput.parseObject(String(dataBytes, Charsets.UTF_8))
+        val data = JsonInput.parseObject(dataBytes)
         if (data.isEmpty()) return null
         return fromJson(data)
     }
@@ -272,8 +294,11 @@ object OutboundFactory {
         val profileType = typeForScheme(line) ?: return null
         val outbound = if (line.startsWith("vless://") && useXrayVless(line, preference)) newByType("xrayvless")
         else if (line.startsWith("dnst://") && DnsTunnels.linkTransport(line) == "masterdns") newByType("masterdns")
+        else if (profileType == "masque" && MasqueClient.isGenericLink(line)) newByType("masque-client")
         else newByType(profileType)
-        if (!outbound.parseFromLink(line)) return null
+        // Go splits the user-info at the last '@', LinkParser at the first; the DNS tunnel links are parsed by hand.
+        val parseText = if (profileType == "dnstt" || profileType == "masterdns") line else LinkParser.escapeUserInfoAts(line)
+        if (!outbound.parseFromLink(parseText)) return null
         return outbound
     }
 }

@@ -39,10 +39,12 @@ internal object SubscriptionNameFilter {
         Protocol("naive", R.string.action_naive, setOf("naive")),
         Protocol("trusttunnel", R.string.action_trusttunnel, setOf("trusttunnel")),
         Protocol("masque", R.string.action_masque, setOf("masque")),
+        Protocol("masque-client", R.string.action_masque_client, setOf("masque-client")),
         Protocol("dnstt", R.string.action_dnstt, setOf("dnstt")),
         Protocol("masterdns", R.string.action_masterdns, setOf("masterdns")),
         Protocol("openvpn", R.string.action_openvpn, setOf("openvpn")),
         Protocol("openconnect", R.string.action_openconnect, setOf("openconnect")),
+        Protocol("ikev2", R.string.action_ikev2, setOf("ikev2")),
         Protocol("custom", R.string.custom_config, setOf("custom")),
     )
 

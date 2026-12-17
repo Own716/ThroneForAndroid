@@ -83,11 +83,17 @@
                             android:id="@+id/action_new_masque"
                             android:title="@string/action_masque" />
                         <item
+                            android:id="@+id/action_new_masque_client"
+                            android:title="@string/action_masque_client" />
+                        <item
                             android:id="@+id/action_new_openvpn"
                             android:title="@string/action_openvpn" />
                         <item
                             android:id="@+id/action_new_openconnect"
                             android:title="@string/action_openconnect" />
+                        <item
+                            android:id="@+id/action_new_ikev2"
+                            android:title="@string/action_ikev2" />
                         <item
                             android:id="@+id/action_new_dnstt"
                             android:title="@string/action_dnstt" />
@@ -143,6 +149,9 @@
                             <item
                                 android:id="@+id/action_test_service"
                                 android:title="@string/service_check" />
+                            <item
+                                android:id="@+id/action_test_compound"
+                                android:title="@string/compound_test" />
                             <item
                                 android:id="@+id/action_test_stop"
                                 android:title="@string/profiles_test_stop"
@@ -284,21 +293,21 @@
                                 android:checkable="true"
                                 android:title="@string/profiles_show_latency" />
                             <item
-                                android:id="@+id/action_show_out_ip"
-                                android:checkable="true"
-                                android:title="@string/profiles_show_out_ip" />
-                            <item
                                 android:id="@+id/action_show_speed"
                                 android:checkable="true"
                                 android:title="@string/profiles_show_speed" />
                             <item
-                                android:id="@+id/action_show_traffic"
+                                android:id="@+id/action_show_out_ip"
                                 android:checkable="true"
-                                android:title="@string/profiles_sort_traffic" />
+                                android:title="@string/profiles_show_out_ip" />
                             <item
                                 android:id="@+id/action_show_services"
                                 android:checkable="true"
                                 android:title="@string/service_check_services" />
+                            <item
+                                android:id="@+id/action_show_traffic"
+                                android:checkable="true"
+                                android:title="@string/profiles_sort_traffic" />
                         </menu>
                     </item>
                 </group>

@@ -1,6 +1,5 @@
 package io.nekohasekai.sagernet.bg.proto
 
-import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.RouteManager
@@ -61,20 +60,23 @@ object CoreConfigs {
      * The main config of [profile]; throws with the generator's message when it cannot be built. [deferRuleSets]
      * is GeneratorSettings.deferRuleSets, for a start the user let go without its rule-sets. A config that will run
      * leases its bridge ports to [ports] (ConfigGenerator.build). [route] is the routing profile of the profile's group
-     * (RouteIdFor, generate.cpp:2834), and the DNS is that very profile's.
+     * (RouteIdFor, generate.cpp:2834), and the DNS is that very profile's. [bundledRuleSets] names the unpacked
+     * bundled sets a config that will run may start from.
      */
     fun buildMain(
         profile: ProxyEntity,
         deferRuleSets: Boolean = false,
         ports: PortLease? = null,
         route: RouteProfile = RouteManager.routeFor(profile.groupId),
+        bundledRuleSets: Set<String> = emptySet(),
     ): GeneratedConfig {
         val (landing, front, groupName) = groupProxies(profile.groupId)
         val routing = SettingsMapper.routingInput(route)
         val dns = routing.profile?.activeDns()
-        val settings = SettingsMapper.generatorSettings(dns).copy(deferRuleSets = deferRuleSets)
+        val settings = SettingsMapper.generatorSettings(dns)
+            .copy(deferRuleSets = deferRuleSets, bundledRuleSets = bundledRuleSets)
         val generated = EndpointSources.scope {
-            generator(routing, settings, dns).build(profile.id, landing, front, ports, groupName)
+            generator(routing, settings, dns).build(profile.id, landing, front, ports, groupName, profile.groupId)
         }
         if (!generated.ok) error(generated.error ?: "config generation failed")
         return generated
@@ -91,7 +93,7 @@ object CoreConfigs {
             val (landing, front, groupName) = groups.getOrPut(groupId) { groupProxies(groupId) }
             TestCandidate(id, landing, front, groupName)
         }
-        val dns = RouteManager.customDns(DataStore.currentRouteId)
+        val dns = RouteManager.customDns(RouteManager.resolveRouteId(-1L))
         return EndpointSources.scope {
             generator(settings = SettingsMapper.generatorSettings(dns), dns = dns).buildTest(candidates, ports)
         }
@@ -103,7 +105,7 @@ object CoreConfigs {
      */
     fun buildChainStepTest(hops: List<Long>, groupId: Long, ports: PortLease? = null): ChainStepBuild {
         val (landing, front, _) = groupProxies(groupId)
-        val dns = RouteManager.customDns(DataStore.currentRouteId)
+        val dns = RouteManager.customDns(RouteManager.resolveRouteId(-1L))
         val routing = RoutingInput(
             RoutingInput.DEFAULT.profile, RoutingInput.DEFAULT.catalog, memberCheck = SettingsMapper.memberCheck(),
         )

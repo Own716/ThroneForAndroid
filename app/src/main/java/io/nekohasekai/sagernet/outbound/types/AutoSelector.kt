@@ -104,6 +104,9 @@ class AutoSelector : Outbound("autoselector") {
 
     val prioritized: Boolean get() = strategy == STRATEGY_PRIORITY
 
+    /** SelectorDrawsOnlyFrom (AutoSelectorPlan.cpp): every member comes from [gid] with no cross-group custom nodes. */
+    fun drawsOnlyFrom(gid: Long): Boolean = pids.isEmpty() && gids.isNotEmpty() && gids.all { it == gid }
+
     /** autoSelector::TierLabel: index tiers.size names the members that match no tier. */
     fun tierLabel(index: Int): String = tiers.getOrNull(index)?.label() ?: vtr(R.string.autosel_tier_everything_else)
 

@@ -12,6 +12,7 @@ import io.nekohasekai.sagernet.outbound.withPrivateServer
 import io.nekohasekai.sagernet.outbound.common.XrayChecks
 import io.nekohasekai.sagernet.outbound.common.normalizeXrayNetwork
 import io.nekohasekai.sagernet.outbound.common.stripXrayFinalmaskKeyLog
+import io.nekohasekai.sagernet.outbound.common.upgradeXrayOutbound
 import io.nekohasekai.sagernet.outbound.common.withXrayDownloadLeg
 import io.nekohasekai.sagernet.outbound.common.xrayDownloadLeg
 import io.nekohasekai.sagernet.outbound.common.xrayFinalmaskHasXdns
@@ -196,11 +197,10 @@ class Custom : Outbound("custom") {
         if (removed) config = JsonWriter.writeIndented(root)
     }
 
-    /** custom.h:92-98: only raw sing-box outbound JSON can describe an endpoint. */
+    /** custom.h IsEndpoint: only raw sing-box outbound JSON can describe an endpoint, of a type the core registers only as one. */
     override fun isEndpoint(): Boolean {
         if (subtype != CUSTOM_OUTBOUND) return false
-        val t = configObject().string("type")
-        return t == "wireguard" || t == "tailscale" || t == "masque"
+        return configObject().string("type") in ENDPOINT_TYPES
     }
 
     /** custom.h:100. */
@@ -227,9 +227,9 @@ class Custom : Outbound("custom") {
         return BuildResult(configObject())
     }
 
-    /** custom.h:148-155: domain resolution is wired on at instance creation, not as sockopt.domainStrategy. */
+    /** custom.h: domain resolution is wired on at instance creation, not as sockopt.domainStrategy; Xray now refuses the legacy shapes upgradeXrayOutbound rewrites. */
     override fun buildXray(ctx: BuildContext): BuildResult =
-        if (subtype == CUSTOM_XRAY_OUTBOUND) BuildResult(configObject()) else BuildResult(JsonObject())
+        if (subtype == CUSTOM_XRAY_OUTBOUND) BuildResult(configObject().also { upgradeXrayOutbound(it) }) else BuildResult(JsonObject())
 
     companion object {
         /** custom.h:10-13 */
@@ -239,22 +239,6 @@ class Custom : Outbound("custom") {
         const val CUSTOM_XRAY_FULL_CONFIG = "xrayfullconfig"
 
         private val SUBTYPES = listOf(CUSTOM_OUTBOUND, CUSTOM_FULL_CONFIG, CUSTOM_XRAY_OUTBOUND, CUSTOM_XRAY_FULL_CONFIG)
-
-        /**
-         * SubscriptionParser.cpp:344-350: a JSON document that is one sing-box outbound object (it has `type`, and
-         * is neither a config with `outbounds`/`endpoints` nor an Xray outbound with `protocol`) is stored as JSON
-         * text. Null when the text is not such an object. Android stores the Indented re-serialization rather than the
-         * source: the lenient reader takes text (raw control characters in strings) that the strict check refuses.
-         */
-        @JvmStatic
-        fun fromSingBoxOutboundText(text: String): Custom? {
-            val obj = JsonInput.parseObjectOrNull(text) ?: return null
-            if (obj.contains("protocol") || obj.contains("outbounds") || obj.contains("endpoints") || !obj.contains("type")) return null
-            val custom = Custom()
-            custom.subtype = CUSTOM_OUTBOUND
-            custom.config = JsonWriter.writeIndented(obj)
-            return custom
-        }
 
         /**
          * SubscriptionParser.cpp:164-179 makeProfileForXrayOutbound: infrastructure protocols are dropped, a VLESS
@@ -286,16 +270,15 @@ class Custom : Outbound("custom") {
 
         /**
          * SubscriptionParser.cpp:396-402: one element of an Xray config array, or (Android only) a single config whose
-         * one egress dials through its siblings; its `inbounds` are dropped because Throne injects its own bridge inbound.
+         * one egress dials through its siblings. Only its client listener stays, for the bridge to take over at run time.
          * Null without `outbounds`.
          */
         @JvmStatic
         fun fromXrayFullConfig(cfg: JsonObject): Custom? {
             if (!cfg.contains("outbounds")) return null
             val stripped = cfg.copy()
-            // Their rules (often the only way into a balancer) must keep matching, now via the bridge.
-            routeXrayListenerRulesViaBridge(stripped)
-            stripped.remove("inbounds")
+            // The other inbounds only risk port-bind conflicts.
+            keepXrayClientListener(stripped)
             val custom = Custom()
             custom.subtype = CUSTOM_XRAY_FULL_CONFIG
             custom.config = JsonWriter.writeIndented(stripped)
@@ -304,40 +287,59 @@ class Custom : Outbound("custom") {
             return custom
         }
 
-        /** XrayFullConfigBridgeTag (xrayStreamSetting.h): the inbound Throne feeds an Xray full config through, in place of its own listeners. */
+        /** XrayFullConfigBridgeTag (xrayStreamSetting.h): the bridge inbound's tag when the config has no client listener to take over. */
         const val XRAY_FULL_CONFIG_BRIDGE_TAG = "throne-bridge"
 
         /**
-         * RouteXrayListenerRulesViaBridge (xrayStreamSetting.cpp): adds the bridge tag to every routing rule bound to a
-         * client listener inbound of [config], so bridged traffic takes those rules too. Edits [config] in place.
+         * XrayClientListenerIndex (xrayStreamSetting.cpp): the one listener other clients feed the device's traffic into,
+         * the SOCKS port 10808 they expect, else the first SOCKS one, else the first listener; -1 when there is none.
+         * Rules of the other listeners (a direct-only SOCKS, an HTTP for browsers) must not catch bridged traffic.
          */
         @JvmStatic
-        fun routeXrayListenerRulesViaBridge(config: JsonObject) {
-            // A dokodemo with a fixed target (api, dns-in) is not the client's traffic; mapping it would pull everything into its rule.
-            val listenerTags = HashSet<String>()
-            for (value in config.array("inbounds")) {
+        fun xrayClientListenerIndex(inbounds: JsonArray): Int {
+            var firstSocks = -1
+            var firstListener = -1
+            for ((i, value) in inbounds.withIndex()) {
                 val inbound = value as? JsonObject ?: continue
-                val tag = inbound.string("tag")
-                if (tag.isEmpty()) continue
                 val protocol = xrayLower(inbound.string("protocol"))
+                val socks = protocol == "socks" || protocol == "mixed"
+                // A dokodemo with a fixed target (api, dns-in) is not the client's traffic; taking it over would pull everything into its rules.
                 val transparent = (protocol == "dokodemo-door" || protocol == "tunnel") && inbound.obj("settings").bool("followRedirect")
-                if (transparent || protocol == "socks" || protocol == "mixed" || protocol == "http" || protocol == "tun") listenerTags.add(tag)
+                if (!socks && !transparent && protocol != "http" && protocol != "tun") continue
+                if (socks && JsonValues.variantToString(inbound["port"]).trim() == "10808") return i
+                if (socks && firstSocks < 0) firstSocks = i
+                if (firstListener < 0) firstListener = i
             }
-            if (listenerTags.isEmpty()) return
-            val rules = (config["routing"] as? JsonObject)?.get("rules") as? JsonArray ?: return
-            for (item in rules) {
-                val rule = item as? JsonObject ?: continue
-                val inboundTag = rule["inboundTag"]
-                // Xray's StringList also takes one comma-joined string, split without trimming.
-                val ruleTags = when (inboundTag) {
-                    is String -> inboundTag.split(',').toMutableList()
-                    is JsonArray -> inboundTag.strings()
-                    else -> continue
-                }
-                if (XRAY_FULL_CONFIG_BRIDGE_TAG in ruleTags || ruleTags.none { it in listenerTags }) continue
-                ruleTags.add(XRAY_FULL_CONFIG_BRIDGE_TAG)
-                rule["inboundTag"] = JsonArray().also { tags -> ruleTags.forEach { tags.add(it) } }
+            return if (firstSocks >= 0) firstSocks else firstListener
+        }
+
+        /** KeepXrayClientListener (xrayStreamSetting.cpp): drops every inbound but the client listener; true when any other was dropped. */
+        @JvmStatic
+        fun keepXrayClientListener(config: JsonObject): Boolean {
+            val inbounds = config.array("inbounds")
+            val at = xrayClientListenerIndex(inbounds)
+            var dropped = false
+            for (key in keysNamed(config, "inbounds")) {
+                val value = config.remove(key)
+                val onlyListener = key == "inbounds" && value is JsonArray && value.size == 1 && at >= 0
+                if (!isBlank(value) && !onlyListener) dropped = true
             }
+            if (at >= 0) config["inbounds"] = JsonArray.of(inbounds[at])
+            return dropped
+        }
+
+        /**
+         * TakeOverXrayListener (xrayStreamSetting.cpp): the bridge takes the listener's tag, sniffing and user level, so
+         * the config's routing applies to it unchanged; Throne keeps its own address, port, auth and UDP.
+         */
+        @JvmStatic
+        fun takeOverXrayListener(bridgeInbound: JsonObject, listener: JsonObject) {
+            val tag = listener.string("tag")
+            if (tag.isNotEmpty()) bridgeInbound["tag"] = tag
+            // An absent block is usually a template omission; Throne's own sniffing stays then.
+            if (listener.contains("sniffing")) bridgeInbound["sniffing"] = listener["sniffing"]?.let { JsonValues.deepCopy(it) }
+            val settings = listener["settings"] as? JsonObject
+            if (settings != null && settings.contains("userLevel")) bridgeInbound.obj("settings")["userLevel"] = settings["userLevel"]
         }
 
         private fun firstObject(arr: JsonArray): JsonObject =
@@ -514,13 +516,10 @@ class Custom : Outbound("custom") {
             if (protocol.isEmpty() || isXrayInfra(protocol)) return JsonObject()
             val id = JsonObject()
             id["protocol"] = protocol
-            val settings = o.obj("settings")
-            var peer = JsonObject()
-            if (settings.contains("vnext")) peer = firstObject(settings.array("vnext"))
-            else if (settings.contains("servers")) peer = firstObject(settings.array("servers"))
+            val peer = xrayOutboundPeer(o)
             if (peer.isNotEmpty()) {
-                peer["address"]?.let { id["server"] = it }
-                peer["port"]?.let { id["server_port"] = it }
+                xrayAgreed(peer, "address")?.let { id["server"] = it }
+                xrayAgreed(peer, "port")?.let { id["server_port"] = it }
             }
             val stream = o.obj("streamSettings")
             val sid = JsonObject()
@@ -688,6 +687,11 @@ private fun xrayReverseMessage() = vtr(R.string.validation_custom_xray_reverse)
 
 private val LOCAL_INBOUND_TYPES = listOf("mixed", "socks", "http", "direct", "redirect", "tproxy")
 
+private val ENDPOINT_TYPES = setOf(
+    "wireguard", "tailscale", "masque", "masque-client", "masque-server", "openvpn-client", "openvpn-server", "openconnect",
+    "ikev2-client", "ikev2-server",
+)
+
 /** QHostAddress(text).isLoopback(): 127.0.0.0/8, ::1 and the v4-mapped 127.0.0.0/8, a scope id allowed. */
 private fun isLoopbackLiteral(text: String): Boolean {
     val a = text.trim()
@@ -820,9 +824,9 @@ private fun stripXrayOutbound(outbound: JsonObject, at: String, issues: MutableL
 }
 
 private fun stripXrayExposure(root: JsonObject, issues: MutableList<Issue>): Boolean {
-    // Android only: as for a subscription's Xray configs, rules bound to the dropped listeners keep matching via the bridge.
-    Custom.routeXrayListenerRulesViaBridge(root)
-    var removed = stripNamed(root, "inbounds", "", vtr(R.string.validation_custom_xray_inbounds), false, issues)
+    // The client listener stays: the bridge takes its place at run time and it never opens.
+    var removed = Custom.keepXrayClientListener(root)
+    if (removed) issues.add(Issue(Severity.Warning, "inbounds", vtr(R.string.validation_custom_xray_inbounds), ""))
     removed = stripNamed(root, "api", "", opensPortMessage(), false, issues) or removed
     removed = stripNamed(root, "metrics", "", opensPortMessage(), false, issues) or removed
     removed = stripNamed(root, "reverse", "", xrayReverseMessage(), false, issues) or removed

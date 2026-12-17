@@ -14,10 +14,10 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 
 /**
- * Reference-counted foreground promotion of [CoreService] (type dataSync) while test sessions or subscription jobs
+ * Reference-counted foreground promotion of [CoreService] (type specialUse) while test sessions or subscription jobs
  * run: the first holder starts the service (so it outlives its clients) and makes it foreground, the last one demotes
  * and stops it. Holders may post their own notification; the newest one with content is shown. When the system refuses
- * the promotion (background start on 31+, the dataSync budget on 35+) the notification is posted as a plain one.
+ * the promotion (background start on 31+) the notification is posted as a plain one.
  */
 object CoreForeground {
 
@@ -89,15 +89,6 @@ object CoreForeground {
         return Service.START_NOT_STICKY
     }
 
-    /** CoreService.onTimeout (35+): the dataSync budget is spent, keep going as a bound service. */
-    fun onTimeout(service: Service) = synchronized(lock) {
-        Logs.w("core service: foreground time limit reached")
-        if (foreground) runCatching { service.stopForeground(Service.STOP_FOREGROUND_DETACH) }
-        foreground = false
-        if (started) service.stopSelf()
-        started = false
-    }
-
     private fun promote(service: Service) {
         if (!started) {
             started = runCatching { service.startService(Intent(service, service.javaClass)) }
@@ -105,7 +96,7 @@ object CoreForeground {
         }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                service.startForeground(NOTIFICATION_ID, content(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                service.startForeground(NOTIFICATION_ID, content(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } else {
                 service.startForeground(NOTIFICATION_ID, content())
             }
